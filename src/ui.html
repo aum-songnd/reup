@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FB Reup Studio — Quản lý & Lập lịch Video</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --card-2: #273449;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --success: #10b981;
+      --warning: #f59e0b;
+      --danger: #ef4444;
+      --info: #06b6d4;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 24px 16px 64px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 24px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand p {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .status-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 500;
+      background: var(--card);
+      border: 1px solid var(--border);
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--success);
+    }
+    .dot.warn { background: var(--warning); }
+    .dot.err { background: var(--danger); }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+    .card h2 {
+      margin: 0 0 14px;
+      font-size: 16px;
+      font-weight: 600;
+    }
+    .row {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    input[type="text"], input[type="url"], textarea, select {
+      width: 100%;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 14px;
+      font-family: inherit;
+      outline: none;
+    }
+    input:focus, textarea:focus, select:focus {
+      border-color: var(--primary);
+    }
+    .input-grow { flex: 1; min-width: 240px; }
+    button {
+      border: none;
+      border-radius: 8px;
+      padding: 10px 16px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, opacity 0.15s;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary { background: var(--primary); color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
+    .btn-success { background: var(--success); color: #052e16; }
+    .btn-success:hover:not(:disabled) { opacity: 0.9; }
+    .btn-ghost {
+      background: var(--card-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 6px 10px;
+      font-size: 12px;
+    }
+    .btn-ghost:hover:not(:disabled) { background: var(--border); }
+    .btn-danger {
+      background: rgba(239, 68, 68, 0.15);
+      color: #fca5a5;
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      padding: 6px 10px;
+      font-size: 12px;
+    }
+    .btn-danger:hover:not(:disabled) { background: rgba(239, 68, 68, 0.25); }
+    .preview-box {
+      margin-top: 16px;
+      padding: 16px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      display: none;
+    }
+    .preview-box.active { display: block; }
+    .meta-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px;
+      margin-bottom: 14px;
+      font-size: 13px;
+    }
+    .meta-item {
+      background: var(--card);
+      padding: 8px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+    }
+    .meta-item span { display: block; color: var(--muted); font-size: 11px; }
+    label {
+      display: block;
+      font-size: 12px;
+      color: var(--muted);
+      margin: 10px 0 4px;
+    }
+    .sched-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: flex-end;
+      margin-top: 14px;
+    }
+    .sched-field { min-width: 200px; flex: 1; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    th, td {
+      text-align: left;
+      padding: 12px 10px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    th {
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+    .badge {
+      display: inline-block;
+      padding: 3px 8px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+    }
+    .badge-pending { background: rgba(148, 163, 184, 0.2); color: #cbd5e1; }
+    .badge-downloading, .badge-uploading { background: rgba(6, 182, 212, 0.2); color: #67e8f9; }
+    .badge-ready { background: rgba(59, 130, 246, 0.2); color: #93c5fd; }
+    .badge-published { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; }
+    .badge-failed { background: rgba(239, 68, 68, 0.2); color: #fca5a5; }
+    .badge-cancelled { background: rgba(100, 116, 139, 0.2); color: #94a3b8; }
+    .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .subtext { color: var(--muted); font-size: 12px; margin-top: 4px; }
+    .errtext { color: #fca5a5; font-size: 12px; margin-top: 4px; }
+    a { color: #60a5fa; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      background: var(--card-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 12px 16px;
+      border-radius: 10px;
+      font-size: 13px;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.4);
+      display: none;
+      z-index: 99;
+      max-width: 360px;
+    }
+    .toast.show { display: block; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <h1>FB Reup Studio</h1>
+        <p id="slotsInfo">Khung giờ tự động: đang tải...</p>
+      </div>
+      <div class="status-bar">
+        <div class="pill" id="pagePill">
+          <span class="dot warn" id="pageDot"></span>
+          <span id="pageText">Đang kiểm tra Fanpage...</span>
+        </div>
+        <div class="pill">
+          <span class="dot" id="schedDot"></span>
+          <span id="schedText">Scheduler: Đang chạy ngầm</span>
+        </div>
+      </div>
+    </header>
+
+    <section class="card">
+      <h2>1. Dán link video để phân tích & lên lịch</h2>
+      <div class="row">
+        <input id="urlInput" class="input-grow" type="url" placeholder="Dán link TikTok, YouTube, Facebook... vào đây" />
+        <button id="analyzeBtn" class="btn-primary" onclick="analyzeUrl()">Phân tích link</button>
+      </div>
+
+      <div id="previewBox" class="preview-box">
+        <div class="meta-grid" id="metaGrid"></div>
+
+        <label for="titleInput">Tiêu đề video</label>
+        <input id="titleInput" type="text" />
+
+        <label for="captionInput">Caption bài đăng</label>
+        <textarea id="captionInput" rows="3"></textarea>
+
+        <div class="sched-row">
+          <div class="sched-field">
+            <label for="schedMode">Thời điểm đăng</label>
+            <select id="schedMode" onchange="toggleCustomTime()">
+              <option value="auto">Tự xếp khung giờ trống tiếp theo</option>
+              <option value="now">Đăng ngay lập tức</option>
+              <option value="custom">Chọn giờ cụ thể (HH:MM hoặc YYYY-MM-DD HH:MM)</option>
+            </select>
+          </div>
+          <div class="sched-field" id="customTimeWrap" style="display:none;">
+            <label for="customTimeInput">Giờ đăng mong muốn</label>
+            <input id="customTimeInput" type="text" placeholder="Ví dụ: 20:30 hoặc 2026-12-08 09:00" />
+          </div>
+          <div>
+            <button id="addJobBtn" class="btn-success" onclick="createJob()">Thêm vào hàng đợi</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="row" style="justify-content: space-between; align-items: center; margin-bottom: 12px;">
+        <h2 style="margin:0;">2. Hàng đợi & Lịch sử đăng</h2>
+        <button class="btn-ghost" onclick="loadJobs()">Làm mới</button>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Trạng thái</th>
+              <th>Nền tảng</th>
+              <th>Tiêu đề & Chi tiết</th>
+              <th>Lịch đăng</th>
+              <th>Thao tác</th>
+            </tr>
+          </thead>
+          <tbody id="jobsBody">
+            <tr><td colspan="6" style="color:var(--muted);">Đang tải dữ liệu...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    let currentPageId = "";
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      setTimeout(() => el.classList.remove("show"), 3500);
+    }
+
+    function toggleCustomTime() {
+      const mode = document.getElementById("schedMode").value;
+      document.getElementById("customTimeWrap").style.display = mode === "custom" ? "block" : "none";
+      const btn = document.getElementById("addJobBtn");
+      btn.textContent = mode === "now" ? "Thêm & Đăng ngay" : "Thêm vào hàng đợi";
+    }
+
+    async function loadStatus() {
+      try {
+        const res = await fetch("/api/status");
+        const data = await res.json();
+        document.getElementById("slotsInfo").textContent =
+          "Khung giờ tự động: " + (data.slots.join(", ") || "Chưa cấu hình");
+        const dot = document.getElementById("pageDot");
+        const text = document.getElementById("pageText");
+        if (data.page_name) {
+          currentPageId = data.page_id;
+          dot.className = "dot";
+          text.textContent = `Fanpage: ${data.page_name} (${data.page_id})`;
+        } else {
+          dot.className = "dot err";
+          text.textContent = data.auth_error || "Chưa kết nối Fanpage";
+        }
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    async function analyzeUrl() {
+      const url = document.getElementById("urlInput").value.trim();
+      if (!url) {
+        showToast("Vui lòng dán link video trước.");
+        return;
+      }
+      const btn = document.getElementById("analyzeBtn");
+      btn.disabled = true;
+      btn.textContent = "Đang phân tích...";
+
+      try {
+        const res = await fetch("/api/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Phân tích thất bại");
+
+        document.getElementById("metaGrid").innerHTML = `
+          <div class="meta-item"><span>Nền tảng</span><strong>${escapeHtml(data.platform)}</strong></div>
+          <div class="meta-item"><span>Tác giả/Kênh</span><strong>${escapeHtml(data.uploader)}</strong></div>
+          <div class="meta-item"><span>Thời lượng</span><strong>${escapeHtml(data.duration_text)}</strong></div>
+          <div class="meta-item"><span>Độ phân giải</span><strong>${escapeHtml(data.resolution_text)}</strong></div>
+          <div class="meta-item"><span>Dung lượng ước tính</span><strong>${escapeHtml(data.size_text)}</strong></div>
+        `;
+        document.getElementById("titleInput").value = data.title;
+        document.getElementById("captionInput").value = data.suggested_caption;
+        document.getElementById("previewBox").classList.add("active");
+        showToast("Phân tích link thành công!");
+      } catch (e) {
+        showToast("Lỗi: " + e.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Phân tích link";
+      }
+    }
+
+    async function createJob() {
+      const url = document.getElementById("urlInput").value.trim();
+      const title = document.getElementById("titleInput").value.trim();
+      const caption = document.getElementById("captionInput").value;
+      const mode = document.getElementById("schedMode").value;
+      let at = null;
+      if (mode === "now") at = "now";
+      if (mode === "custom") {
+        at = document.getElementById("customTimeInput").value.trim();
+        if (!at) {
+          showToast("Vui lòng nhập giờ đăng mong muốn.");
+          return;
+        }
+      }
+
+      const btn = document.getElementById("addJobBtn");
+      btn.disabled = true;
+      try {
+        const res = await fetch("/api/jobs", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url, title, caption, at })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Không thể thêm job");
+
+        showToast(`Đã thêm job #${data.id} (lịch: ${data.scheduled_local})`);
+        document.getElementById("urlInput").value = "";
+        document.getElementById("previewBox").classList.remove("active");
+        await loadJobs();
+      } catch (e) {
+        showToast("Lỗi: " + e.message);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function loadJobs() {
+      try {
+        const res = await fetch("/api/jobs");
+        const jobs = await res.json();
+        const tbody = document.getElementById("jobsBody");
+        if (!jobs.length) {
+          tbody.innerHTML = `<tr><td colspan="6" style="color:var(--muted);">Chưa có video nào trong hàng đợi.</td></tr>`;
+          return;
+        }
+        tbody.innerHTML = jobs.map(j => {
+          const fbLink = j.fb_video_id && currentPageId
+            ? `<div class="subtext">FB Video: <a href="https://www.facebook.com/${currentPageId}/videos/${j.fb_video_id}/" target="_blank">${j.fb_video_id} ↗</a></div>`
+            : (j.fb_video_id ? `<div class="subtext">FB Video ID: ${escapeHtml(j.fb_video_id)}</div>` : "");
+          const errLine = j.error_message
+            ? `<div class="errtext">Lỗi: ${escapeHtml(j.error_message)}</div>`
+            : "";
+
+          let btns = "";
+          if (j.status === "pending" || j.status === "ready") {
+            btns += `<button class="btn-ghost" onclick="jobAction(${j.id}, 'upload-now')">Đăng ngay</button>`;
+            btns += `<button class="btn-danger" onclick="jobAction(${j.id}, 'cancel')">Hủy</button>`;
+          } else if (j.status === "failed") {
+            btns += `<button class="btn-ghost" onclick="jobAction(${j.id}, 'retry')">Thử lại</button>`;
+            btns += `<button class="btn-danger" onclick="jobAction(${j.id}, 'cancel')">Hủy</button>`;
+          }
+
+          return `
+            <tr>
+              <td>#${j.id}</td>
+              <td><span class="badge badge-${j.status}">${j.status}</span></td>
+              <td>${escapeHtml(j.platform)}</td>
+              <td>
+                <strong>${escapeHtml(j.title)}</strong>
+                <div class="subtext"><a href="${escapeHtml(j.source_url)}" target="_blank">${escapeHtml(j.source_url)}</a></div>
+                ${fbLink}
+                ${errLine}
+              </td>
+              <td>${escapeHtml(j.scheduled_local)}</td>
+              <td><div class="actions">${btns}</div></td>
+            </tr>
+          `;
+        }).join("");
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    async function jobAction(id, action) {
+      try {
+        const res = await fetch(`/api/jobs/${id}/${action}`, { method: "POST" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Thao tác thất bại");
+        showToast(data.message || "Thành công!");
+        await loadJobs();
+      } catch (e) {
+        showToast("Lỗi: " + e.message);
+      }
+    }
+
+    function escapeHtml(str) {
+      if (str === null || str === undefined) return "";
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    loadStatus();
+    loadJobs();
+    setInterval(loadJobs, 3000);
+  </script>
+</body>
+</html>

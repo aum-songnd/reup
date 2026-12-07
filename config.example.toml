@@ -1,0 +1,30 @@
+# Thư mục lưu video tải về và database SQLite
+download_dir = "downloads"
+db_path = "data/reup.db"
+
+# Đường dẫn tới binary yt-dlp (để mặc định "yt-dlp" nếu đã có trong PATH)
+yt_dlp_path = "yt-dlp"
+
+# Bỏ comment dòng dưới để yt-dlp dùng cookie từ trình duyệt (hữu ích khi tải Instagram/Facebook giới hạn đăng nhập)
+# cookies_from_browser = "chrome"
+# cookies_file = "cookies.txt"
+
+# Mẫu caption mặc định khi thêm video mới.
+# Các biến hỗ trợ: {title}, {uploader}, {platform}, {url}
+caption_template = "{title}\n\nNguồn: {uploader} ({platform})"
+
+[facebook]
+# Phiên bản Facebook Graph API
+api_version = "v21.0"
+# Kích thước mỗi chunk khi upload resumable (bytes), mặc định 10 MB
+chunk_size_bytes = 10485760
+
+[scheduler]
+# Các khung giờ đăng video tự động mỗi ngày (giờ địa phương, định dạng HH:MM)
+slots = ["09:00", "12:30", "18:00", "21:00"]
+# Chu kỳ kiểm tra hàng đợi (giây)
+poll_interval_secs = 30
+# Tải video trước khi tới giờ đăng (nếu true sẽ tải ngay khi chạy scheduler, false sẽ tải khi tới giờ)
+prefetch_downloads = true
+# Xóa file video local sau khi đăng thành công lên Facebook
+cleanup_after_upload = false
