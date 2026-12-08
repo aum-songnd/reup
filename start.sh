@@ -3,6 +3,7 @@ set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$DIR"
+export PATH="$HOME/.local/bin:$PATH"
 
 mkdir -p data
 PID_FILE="$DIR/data/fb-reup.pid"

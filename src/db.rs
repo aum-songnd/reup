@@ -10,6 +10,7 @@ pub enum JobStatus {
     Downloading,
     Ready,
     Uploading,
+    ScheduledOnFb,
     Published,
     Failed,
     Cancelled,
@@ -22,6 +23,7 @@ impl JobStatus {
             JobStatus::Downloading => "downloading",
             JobStatus::Ready => "ready",
             JobStatus::Uploading => "uploading",
+            JobStatus::ScheduledOnFb => "scheduled_fb",
             JobStatus::Published => "published",
             JobStatus::Failed => "failed",
             JobStatus::Cancelled => "cancelled",
@@ -34,6 +36,7 @@ impl JobStatus {
             "downloading" => Ok(JobStatus::Downloading),
             "ready" => Ok(JobStatus::Ready),
             "uploading" => Ok(JobStatus::Uploading),
+            "scheduled_fb" => Ok(JobStatus::ScheduledOnFb),
             "published" => Ok(JobStatus::Published),
             "failed" => Ok(JobStatus::Failed),
             "cancelled" => Ok(JobStatus::Cancelled),
@@ -43,8 +46,17 @@ impl JobStatus {
 }
 
 #[derive(Debug, Clone)]
+pub struct PageRecord {
+    pub id: String,
+    pub name: String,
+    pub access_token: String,
+    pub is_default: bool,
+}
+
+#[derive(Debug, Clone)]
 pub struct VideoJob {
     pub id: i64,
+    pub page_id: String,
     pub source_url: String,
     pub platform: String,
     pub post_type: String,
@@ -62,6 +74,7 @@ pub struct VideoJob {
 
 #[derive(Debug, Clone)]
 pub struct NewJob {
+    pub page_id: String,
     pub source_url: String,
     pub platform: String,
     pub post_type: String,
@@ -90,8 +103,22 @@ impl Database {
 
         conn.execute_batch(
             "
+            CREATE TABLE IF NOT EXISTS pages (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                access_token TEXT NOT NULL,
+                is_default INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS posted_history (
+                page_id TEXT NOT NULL,
+                video_key TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (page_id, video_key)
+            );
             CREATE TABLE IF NOT EXISTS jobs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                page_id TEXT NOT NULL DEFAULT '',
                 source_url TEXT NOT NULL,
                 platform TEXT NOT NULL,
                 post_type TEXT NOT NULL DEFAULT 'video',
@@ -111,15 +138,129 @@ impl Database {
         )
         .context("Không thể khởi tạo schema SQLite")?;
 
-        // Migration cho DB cũ chưa có cột post_type
+        // Migration cho DB cũ chưa có cột post_type hoặc page_id
         let _ = conn.execute(
             "ALTER TABLE jobs ADD COLUMN post_type TEXT NOT NULL DEFAULT 'video'",
             [],
         );
+        let _ = conn.execute(
+            "ALTER TABLE jobs ADD COLUMN page_id TEXT NOT NULL DEFAULT ''",
+            [],
+        );
 
-        Ok(Self {
+        let db = Self {
             conn: Mutex::new(conn),
-        })
+        };
+        db.backfill_posted_history()?;
+        Ok(db)
+    }
+
+    fn backfill_posted_history(&self) -> Result<()> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT page_id, source_url FROM jobs WHERE status IN ('published', 'scheduled_fb') AND page_id != ''",
+        )?;
+        let rows: Vec<(String, String)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .filter_map(Result::ok)
+            .collect();
+        for (pid, url) in rows {
+            let key = normalize_video_key(&url);
+            let _ = conn.execute(
+                "INSERT OR IGNORE INTO posted_history (page_id, video_key, created_at) VALUES (?1, ?2, ?3)",
+                params![pid, key, now],
+            );
+        }
+        Ok(())
+    }
+
+    pub fn seed_default_page(&self, id: &str, name: &str, access_token: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let count: i64 = conn.query_row("SELECT COUNT(*) FROM pages", [], |r| r.get(0))?;
+        if count == 0 {
+            let now = Utc::now().to_rfc3339();
+            conn.execute(
+                "INSERT INTO pages (id, name, access_token, is_default, created_at) VALUES (?1, ?2, ?3, 1, ?4)",
+                params![id, name, access_token, now],
+            )?;
+        }
+        conn.execute(
+            "UPDATE jobs SET page_id = ?1 WHERE page_id = ''",
+            params![id],
+        )?;
+        Ok(())
+    }
+
+    pub fn upsert_page(&self, id: &str, name: &str, access_token: &str, is_default: bool) -> Result<()> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.conn.lock().unwrap();
+        if is_default {
+            conn.execute("UPDATE pages SET is_default = 0", [])?;
+        }
+        conn.execute(
+            "INSERT INTO pages (id, name, access_token, is_default, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(id) DO UPDATE SET
+               name = excluded.name,
+               access_token = excluded.access_token,
+               is_default = CASE WHEN excluded.is_default = 1 THEN 1 ELSE pages.is_default END",
+            params![id, name, access_token, if is_default { 1 } else { 0 }, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_pages(&self) -> Result<Vec<PageRecord>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, name, access_token, is_default FROM pages ORDER BY is_default DESC, name ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let def: i64 = row.get(3)?;
+            Ok(PageRecord {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                access_token: row.get(2)?,
+                is_default: def != 0,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn get_page(&self, id: &str) -> Result<Option<PageRecord>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, name, access_token, is_default FROM pages WHERE id = ?1",
+        )?;
+        let row = stmt
+            .query_row(params![id], |row| {
+                let def: i64 = row.get(3)?;
+                Ok(PageRecord {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    access_token: row.get(2)?,
+                    is_default: def != 0,
+                })
+            })
+            .optional()?;
+        Ok(row)
+    }
+
+    pub fn set_default_page(&self, id: &str) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("UPDATE pages SET is_default = 0", [])?;
+        let changed = conn.execute("UPDATE pages SET is_default = 1 WHERE id = ?1", params![id])?;
+        Ok(changed > 0)
+    }
+
+    pub fn delete_page(&self, id: &str) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        let changed = conn.execute("DELETE FROM pages WHERE id = ?1", params![id])?;
+        Ok(changed > 0)
     }
 
     pub fn insert_job(&self, job: &NewJob) -> Result<i64> {
@@ -127,11 +268,12 @@ impl Database {
         let conn = self.conn.lock().unwrap();
         conn.execute(
             "INSERT INTO jobs (
-                source_url, platform, post_type, title, caption, duration_secs,
+                page_id, source_url, platform, post_type, title, caption, duration_secs,
                 local_path, status, scheduled_at, fb_video_id, error_message,
                 created_at, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, ?7, ?8, NULL, NULL, ?9, ?9)",
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8, ?9, NULL, NULL, ?10, ?10)",
             params![
+                job.page_id,
                 job.source_url,
                 job.platform,
                 job.post_type,
@@ -149,7 +291,7 @@ impl Database {
     pub fn get_job(&self, id: i64) -> Result<Option<VideoJob>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, source_url, platform, post_type, title, caption, duration_secs,
+            "SELECT id, page_id, source_url, platform, post_type, title, caption, duration_secs,
                     local_path, status, scheduled_at, fb_video_id, error_message,
                     created_at, updated_at
              FROM jobs WHERE id = ?1",
@@ -163,7 +305,7 @@ impl Database {
         let mut jobs = Vec::new();
         if let Some(status) = status_filter {
             let mut stmt = conn.prepare(
-                "SELECT id, source_url, platform, post_type, title, caption, duration_secs,
+                "SELECT id, page_id, source_url, platform, post_type, title, caption, duration_secs,
                         local_path, status, scheduled_at, fb_video_id, error_message,
                         created_at, updated_at
                  FROM jobs WHERE status = ?1 ORDER BY scheduled_at ASC, id ASC",
@@ -174,7 +316,7 @@ impl Database {
             }
         } else {
             let mut stmt = conn.prepare(
-                "SELECT id, source_url, platform, post_type, title, caption, duration_secs,
+                "SELECT id, page_id, source_url, platform, post_type, title, caption, duration_secs,
                         local_path, status, scheduled_at, fb_video_id, error_message,
                         created_at, updated_at
                  FROM jobs ORDER BY scheduled_at ASC, id ASC",
@@ -187,13 +329,13 @@ impl Database {
         Ok(jobs)
     }
 
-    pub fn find_taken_slots(&self) -> Result<Vec<DateTime<Utc>>> {
+    pub fn find_taken_slots(&self, page_id: &str) -> Result<Vec<DateTime<Utc>>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT scheduled_at FROM jobs
-             WHERE status IN ('pending', 'downloading', 'ready', 'uploading')",
+             WHERE page_id = ?1 AND status IN ('pending', 'downloading', 'ready', 'uploading', 'scheduled_fb')",
         )?;
-        let rows = stmt.query_map([], |row| {
+        let rows = stmt.query_map(params![page_id], |row| {
             let s: String = row.get(0)?;
             Ok(s)
         })?;
@@ -209,7 +351,7 @@ impl Database {
     pub fn find_prefetch_jobs(&self) -> Result<Vec<VideoJob>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, source_url, platform, post_type, title, caption, duration_secs,
+            "SELECT id, page_id, source_url, platform, post_type, title, caption, duration_secs,
                     local_path, status, scheduled_at, fb_video_id, error_message,
                     created_at, updated_at
              FROM jobs
@@ -227,7 +369,7 @@ impl Database {
     pub fn find_due_jobs(&self, now: DateTime<Utc>) -> Result<Vec<VideoJob>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, source_url, platform, post_type, title, caption, duration_secs,
+            "SELECT id, page_id, source_url, platform, post_type, title, caption, duration_secs,
                     local_path, status, scheduled_at, fb_video_id, error_message,
                     created_at, updated_at
              FROM jobs
@@ -235,6 +377,25 @@ impl Database {
              ORDER BY scheduled_at ASC, id ASC",
         )?;
         let rows = stmt.query_map(params![now.to_rfc3339()], row_to_job)?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    /// Tìm các job đã tải xong (`ready`) có giờ hẹn nằm trong khoảng [now + 11 phút .. now + 29 ngày] để đẩy lên mục "Đã lên lịch" của Facebook.
+    pub fn find_fb_schedulable_jobs(&self, min_time: DateTime<Utc>, max_time: DateTime<Utc>) -> Result<Vec<VideoJob>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, page_id, source_url, platform, post_type, title, caption, duration_secs,
+                    local_path, status, scheduled_at, fb_video_id, error_message,
+                    created_at, updated_at
+             FROM jobs
+             WHERE status = 'ready' AND scheduled_at >= ?1 AND scheduled_at <= ?2
+             ORDER BY scheduled_at ASC, id ASC",
+        )?;
+        let rows = stmt.query_map(params![min_time.to_rfc3339(), max_time.to_rfc3339()], row_to_job)?;
         let mut out = Vec::new();
         for r in rows {
             out.push(r?);
@@ -263,6 +424,40 @@ impl Database {
              WHERE id = ?4",
             params![JobStatus::Published.as_str(), fb_video_id, now, id],
         )?;
+        if let Ok((page_id, url)) = conn.query_row(
+            "SELECT page_id, source_url FROM jobs WHERE id = ?1",
+            params![id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        ) {
+            let key = normalize_video_key(&url);
+            let _ = conn.execute(
+                "INSERT OR IGNORE INTO posted_history (page_id, video_key, created_at) VALUES (?1, ?2, ?3)",
+                params![page_id, key, now],
+            );
+        }
+        Ok(())
+    }
+
+    pub fn mark_scheduled_fb(&self, id: i64, fb_video_id: &str) -> Result<()> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE jobs
+             SET status = ?1, fb_video_id = ?2, error_message = NULL, updated_at = ?3
+             WHERE id = ?4",
+            params![JobStatus::ScheduledOnFb.as_str(), fb_video_id, now, id],
+        )?;
+        if let Ok((page_id, url)) = conn.query_row(
+            "SELECT page_id, source_url FROM jobs WHERE id = ?1",
+            params![id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        ) {
+            let key = normalize_video_key(&url);
+            let _ = conn.execute(
+                "INSERT OR IGNORE INTO posted_history (page_id, video_key, created_at) VALUES (?1, ?2, ?3)",
+                params![page_id, key, now],
+            );
+        }
         Ok(())
     }
 
@@ -272,13 +467,164 @@ impl Database {
 
     pub fn cancel_job(&self, id: i64) -> Result<bool> {
         let now = Utc::now().to_rfc3339();
+        let local_path: Option<String> = {
+            let conn = self.conn.lock().unwrap();
+            conn.query_row(
+                "SELECT local_path FROM jobs WHERE id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten()
+        };
+        let changed = {
+            let conn = self.conn.lock().unwrap();
+            conn.execute(
+                "UPDATE jobs SET status = ?1, local_path = NULL, updated_at = ?2
+                 WHERE id = ?3 AND status IN ('pending', 'downloading', 'ready', 'uploading', 'failed')",
+                params![JobStatus::Cancelled.as_str(), now, id],
+            )?
+        };
+        if changed > 0 {
+            if let Some(p) = local_path {
+                let _ = std::fs::remove_file(&p);
+                let _ = std::fs::remove_file(format!("{p}.part"));
+            }
+        }
+        Ok(changed > 0)
+    }
+
+    /// Đặt lại job đang bị treo (downloading -> pending, uploading -> ready) để chạy lại.
+    pub fn reset_job(&self, id: i64) -> Result<bool> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.conn.lock().unwrap();
+        let c1 = conn.execute(
+            "UPDATE jobs SET status = 'pending', error_message = NULL, updated_at = ?1
+             WHERE id = ?2 AND status = 'downloading'",
+            params![now, id],
+        )?;
+        let c2 = conn.execute(
+            "UPDATE jobs SET status = 'ready', error_message = NULL, updated_at = ?1
+             WHERE id = ?2 AND status = 'uploading'",
+            params![now, id],
+        )?;
+        Ok(c1 + c2 > 0)
+    }
+
+    pub fn delete_job(&self, id: i64) -> Result<bool> {
+        let local_path: Option<String> = {
+            let conn = self.conn.lock().unwrap();
+            conn.query_row(
+                "SELECT local_path FROM jobs WHERE id = ?1 AND status NOT IN ('downloading', 'uploading')",
+                params![id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten()
+        };
+        let changed = {
+            let conn = self.conn.lock().unwrap();
+            conn.execute(
+                "DELETE FROM jobs WHERE id = ?1 AND status NOT IN ('downloading', 'uploading')",
+                params![id],
+            )?
+        };
+        if changed > 0 {
+            if let Some(p) = local_path {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+        Ok(changed > 0)
+    }
+
+    pub fn clear_history(&self) -> Result<usize> {
+        let paths: Vec<Option<String>> = {
+            let conn = self.conn.lock().unwrap();
+            let mut stmt = conn.prepare(
+                "SELECT local_path FROM jobs WHERE status IN ('published', 'scheduled_fb', 'failed', 'cancelled') AND local_path IS NOT NULL",
+            )?;
+            let rows = stmt.query_map([], |r| r.get(0))?;
+            rows.filter_map(Result::ok).collect()
+        };
+        let changed = {
+            let conn = self.conn.lock().unwrap();
+            conn.execute(
+                "DELETE FROM jobs WHERE status IN ('published', 'scheduled_fb', 'failed', 'cancelled')",
+                [],
+            )?
+        };
+        for p in paths.into_iter().flatten() {
+            let _ = std::fs::remove_file(p);
+        }
+        Ok(changed)
+    }
+
+    /// Kiểm tra xem URL video này đã tồn tại (trong hàng đợi hoặc đã từng đăng) trên `page_id` chưa.
+    pub fn find_duplicate_for_page(
+        &self,
+        page_id: &str,
+        source_url: &str,
+    ) -> Result<Option<(i64, String)>> {
+        let target_key = normalize_video_key(source_url);
+        let conn = self.conn.lock().unwrap();
+
+        let in_history: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM posted_history WHERE page_id = ?1 AND video_key = ?2)",
+                params![page_id, target_key],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap_or(0)
+            != 0;
+        if in_history {
+            return Ok(Some((0, "đã từng đăng trước đó".to_string())));
+        }
+
+        let mut stmt = conn.prepare(
+            "SELECT id, source_url, status FROM jobs
+             WHERE page_id = ?1 AND status IN ('pending', 'downloading', 'ready', 'uploading', 'scheduled_fb', 'published')",
+        )?;
+        let rows = stmt.query_map(params![page_id], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        for r in rows {
+            let (id, existing_url, status) = r?;
+            if normalize_video_key(&existing_url) == target_key {
+                return Ok(Some((id, status)));
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn retry_all_failed(&self) -> Result<usize> {
+        let now = Utc::now().to_rfc3339();
         let conn = self.conn.lock().unwrap();
         let changed = conn.execute(
-            "UPDATE jobs SET status = ?1, updated_at = ?2
-             WHERE id = ?3 AND status IN ('pending', 'ready', 'failed')",
-            params![JobStatus::Cancelled.as_str(), now, id],
+            "UPDATE jobs SET status = CASE WHEN local_path IS NOT NULL THEN 'ready' ELSE 'pending' END,
+             error_message = NULL, updated_at = ?1
+             WHERE status = 'failed'",
+            params![now],
         )?;
-        Ok(changed > 0)
+        Ok(changed)
+    }
+
+    /// Khôi phục các job bị kẹt ở trạng thái downloading/uploading khi server khởi động lại.
+    pub fn reset_stuck_jobs(&self) -> Result<usize> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.conn.lock().unwrap();
+        let c1 = conn.execute(
+            "UPDATE jobs SET status = 'pending', updated_at = ?1 WHERE status = 'downloading'",
+            params![now],
+        )?;
+        let c2 = conn.execute(
+            "UPDATE jobs SET status = 'ready', updated_at = ?1 WHERE status = 'uploading'",
+            params![now],
+        )?;
+        Ok(c1 + c2)
     }
 
     pub fn retry_job(&self, id: i64, new_scheduled_at: Option<DateTime<Utc>>) -> Result<bool> {
@@ -332,19 +678,19 @@ impl Database {
 }
 
 fn row_to_job(row: &rusqlite::Row<'_>) -> rusqlite::Result<VideoJob> {
-    let status_str: String = row.get(8)?;
-    let scheduled_str: String = row.get(9)?;
-    let created_str: String = row.get(12)?;
-    let updated_str: String = row.get(13)?;
+    let status_str: String = row.get(9)?;
+    let scheduled_str: String = row.get(10)?;
+    let created_str: String = row.get(13)?;
+    let updated_str: String = row.get(14)?;
 
     let status = JobStatus::from_str(&status_str).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(8, rusqlite::types::Type::Text, e.into())
+        rusqlite::Error::FromSqlConversionFailure(9, rusqlite::types::Type::Text, e.into())
     })?;
 
     let scheduled_at = DateTime::parse_from_rfc3339(&scheduled_str)
         .map(|dt| dt.with_timezone(&Utc))
         .map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(9, rusqlite::types::Type::Text, Box::new(e))
+            rusqlite::Error::FromSqlConversionFailure(10, rusqlite::types::Type::Text, Box::new(e))
         })?;
 
     let created_at = DateTime::parse_from_rfc3339(&created_str)
@@ -357,18 +703,56 @@ fn row_to_job(row: &rusqlite::Row<'_>) -> rusqlite::Result<VideoJob> {
 
     Ok(VideoJob {
         id: row.get(0)?,
-        source_url: row.get(1)?,
-        platform: row.get(2)?,
-        post_type: row.get(3)?,
-        title: row.get(4)?,
-        caption: row.get(5)?,
-        duration_secs: row.get(6)?,
-        local_path: row.get(7)?,
+        page_id: row.get(1)?,
+        source_url: row.get(2)?,
+        platform: row.get(3)?,
+        post_type: row.get(4)?,
+        title: row.get(5)?,
+        caption: row.get(6)?,
+        duration_secs: row.get(7)?,
+        local_path: row.get(8)?,
         status,
         scheduled_at,
-        fb_video_id: row.get(10)?,
-        error_message: row.get(11)?,
+        fb_video_id: row.get(11)?,
+        error_message: row.get(12)?,
         created_at,
         updated_at,
     })
+}
+
+/// Chuẩn hóa URL video để phát hiện trùng lặp (bỏ qua các tham số tracking như ?is_from_webapp=1, &list=...).
+pub fn normalize_video_key(url: &str) -> String {
+    let trimmed = url.trim();
+    if let Some(pos) = trimmed.find("youtube.com/watch") {
+        let rest = &trimmed[pos..];
+        if let Some(v_pos) = rest.find("v=") {
+            let after_v = &rest[v_pos + 2..];
+            let id: String = after_v.chars().take_while(|c| *c != '&' && *c != '#').collect();
+            if !id.is_empty() {
+                return format!("yt:{id}");
+            }
+        }
+    }
+    if let Some(pos) = trimmed.find("youtu.be/") {
+        let after = &trimmed[pos + 9..];
+        let id: String = after.chars().take_while(|c| *c != '?' && *c != '/' && *c != '#').collect();
+        if !id.is_empty() {
+            return format!("yt:{id}");
+        }
+    }
+    if let Some(pos) = trimmed.find("/shorts/") {
+        let after = &trimmed[pos + 8..];
+        let id: String = after.chars().take_while(|c| *c != '?' && *c != '/' && *c != '#').collect();
+        if !id.is_empty() {
+            return format!("yt:{id}");
+        }
+    }
+    if let Some(pos) = trimmed.find("/video/") {
+        let after = &trimmed[pos + 7..];
+        let id: String = after.chars().take_while(|c| *c != '?' && *c != '/' && *c != '#').collect();
+        if !id.is_empty() {
+            return format!("tt:{id}");
+        }
+    }
+    trimmed.split('?').next().unwrap_or(trimmed).trim_end_matches('/').to_lowercase()
 }

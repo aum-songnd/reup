@@ -31,6 +31,11 @@ document.getElementById("openDashBtn").addEventListener("click", () => {
 
 schedMode.addEventListener("change", () => {
   customWrap.style.display = schedMode.value === "custom" ? "block" : "none";
+  if (schedMode.value === "custom" && !customInput.value) {
+    const now = new Date();
+    now.setMinutes(now.getMinutes() + 10 - now.getTimezoneOffset());
+    customInput.value = now.toISOString().slice(0, 16);
+  }
 });
 
 async function init() {

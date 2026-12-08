@@ -17,6 +17,8 @@ pub struct FacebookClient {
 pub struct PageInfo {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub access_token: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -66,11 +68,12 @@ struct ReelUploadStatusResponse {
 
 impl FacebookClient {
     pub fn new(creds: FacebookCredentials, cfg: FacebookConfig) -> Self {
-        Self {
-            http: reqwest::Client::new(),
-            creds,
-            cfg,
-        }
+        let http = reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(20))
+            .timeout(std::time::Duration::from_secs(180))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+        Self { http, creds, cfg }
     }
 
     fn graph_url(&self, path: &str) -> String {
@@ -107,13 +110,66 @@ impl FacebookClient {
         serde_json::from_str(&body).context("Không parse được PageInfo từ Facebook")
     }
 
+    /// Xác thực Page ID + Token (hỗ trợ cả Page Token lẫn System User Token để tự lấy Page Token).
+    pub async fn resolve_page(api_version: &str, page_id: &str, raw_token: &str) -> Result<PageInfo> {
+        let http = reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(20))
+            .timeout(std::time::Duration::from_secs(30))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+
+        let url = format!("https://graph.facebook.com/{api_version}/{page_id}");
+        let resp = http
+            .get(&url)
+            .query(&[("fields", "id,name,access_token"), ("access_token", raw_token)])
+            .send()
+            .await
+            .context("Lỗi kết nối tới Facebook Graph API")?;
+
+        let status = resp.status();
+        let body = resp.text().await?;
+        if status.is_success() {
+            let info: PageInfo = serde_json::from_str(&body)
+                .context("Không parse được PageInfo từ Facebook")?;
+            return Ok(PageInfo {
+                id: info.id,
+                name: info.name,
+                access_token: Some(info.access_token.unwrap_or_else(|| raw_token.to_string())),
+            });
+        }
+
+        // Fallback nếu là Page Token không hỗ trợ fields=access_token
+        let resp2 = http
+            .get(&url)
+            .query(&[("fields", "id,name"), ("access_token", raw_token)])
+            .send()
+            .await?;
+        let s2 = resp2.status();
+        let b2 = resp2.text().await?;
+        if !s2.is_success() {
+            return Err(format_graph_error(s2.as_u16(), &b2));
+        }
+        let info: PageInfo = serde_json::from_str(&b2)?;
+        Ok(PageInfo {
+            id: info.id,
+            name: info.name,
+            access_token: Some(raw_token.to_string()),
+        })
+    }
+
     /// Upload video lên Fanpage bằng giao thức Resumable Upload (3 bước: start -> transfer -> finish).
-    pub async fn upload_video(
+    /// Nếu `scheduled_publish_time` là `Some(unix_ts)`, video sẽ được lên lịch thẳng trên Facebook.
+    pub async fn upload_video<F>(
         &self,
         video_path: &Path,
         title: &str,
         description: &str,
-    ) -> Result<String> {
+        scheduled_publish_time: Option<i64>,
+        mut on_progress: F,
+    ) -> Result<String>
+    where
+        F: FnMut(String) + Send,
+    {
         let metadata = tokio::fs::metadata(video_path)
             .await
             .with_context(|| format!("Không tìm thấy file video: {}", video_path.display()))?;
@@ -173,12 +229,17 @@ impl FacebookClient {
             file.seek(std::io::SeekFrom::Start(start_offset)).await?;
             file.read_exact(&mut buffer).await?;
 
+            let pct = (chunk_end as f64 / file_size as f64) * 100.0;
+            on_progress(format!(
+                "Video: {pct:.1}% ({:.1}MB / {:.1}MB)",
+                chunk_end as f64 / (1024.0 * 1024.0),
+                file_size as f64 / (1024.0 * 1024.0)
+            ));
             debug!(
-                "Đang tải chunk {}-{} / {} ({:.1}%)",
+                "Đang tải chunk {}-{} / {} ({pct:.1}%)",
                 start_offset,
                 chunk_end,
                 file_size,
-                (chunk_end as f64 / file_size as f64) * 100.0
             );
 
             let part = multipart::Part::bytes(buffer)
@@ -227,16 +288,23 @@ impl FacebookClient {
 
         // 3. FINISH
         info!("Đang hoàn tất đăng video (video_id={video_id})...");
+        let sched_str = scheduled_publish_time.map(|ts| ts.to_string());
+        let mut finish_form = vec![
+            ("upload_phase", "finish"),
+            ("upload_session_id", session_id.as_str()),
+            ("access_token", self.creds.access_token.as_str()),
+            ("title", title),
+            ("description", description),
+        ];
+        if let Some(ref ts) = sched_str {
+            finish_form.push(("published", "false"));
+            finish_form.push(("unpublished_content_type", "SCHEDULED"));
+            finish_form.push(("scheduled_publish_time", ts.as_str()));
+        }
         let finish_resp = self
             .http
             .post(&endpoint)
-            .form(&[
-                ("upload_phase", "finish"),
-                ("upload_session_id", &session_id),
-                ("access_token", &self.creds.access_token),
-                ("title", title),
-                ("description", description),
-            ])
+            .form(&finish_form)
             .send()
             .await
             .context("Lỗi khi gọi upload_phase=finish")?;
@@ -257,7 +325,13 @@ impl FacebookClient {
     }
 
     /// Upload video dưới dạng Facebook Reels thông qua endpoint `/{page_id}/video_reels`.
-    pub async fn upload_reel(&self, video_path: &Path, description: &str) -> Result<String> {
+    /// Nếu `scheduled_publish_time` là `Some(unix_ts)`, Reel sẽ được lên lịch thẳng trên Facebook.
+    pub async fn upload_reel(
+        &self,
+        video_path: &Path,
+        description: &str,
+        scheduled_publish_time: Option<i64>,
+    ) -> Result<String> {
         let metadata = tokio::fs::metadata(video_path)
             .await
             .with_context(|| format!("Không tìm thấy file video: {}", video_path.display()))?;
@@ -321,18 +395,24 @@ impl FacebookClient {
             anyhow::bail!("Facebook trả về success=false khi tải dữ liệu Reel: {up_body}");
         }
 
-        // 3. FINISH & PUBLISH REEL
+        // 3. FINISH & PUBLISH / SCHEDULE REEL
         info!("Đang hoàn tất đăng Facebook Reel (video_id={})...", start_data.video_id);
+        let sched_str = scheduled_publish_time.map(|ts| ts.to_string());
+        let video_state = if sched_str.is_some() { "SCHEDULED" } else { "PUBLISHED" };
+        let mut finish_form = vec![
+            ("upload_phase", "finish"),
+            ("video_id", start_data.video_id.as_str()),
+            ("video_state", video_state),
+            ("description", description),
+            ("access_token", self.creds.access_token.as_str()),
+        ];
+        if let Some(ref ts) = sched_str {
+            finish_form.push(("scheduled_publish_time", ts.as_str()));
+        }
         let finish_resp = self
             .http
             .post(&endpoint)
-            .form(&[
-                ("upload_phase", "finish"),
-                ("video_id", &start_data.video_id),
-                ("video_state", "PUBLISHED"),
-                ("description", description),
-                ("access_token", &self.creds.access_token),
-            ])
+            .form(&finish_form)
             .send()
             .await
             .context("Lỗi khi gọi video_reels upload_phase=finish")?;

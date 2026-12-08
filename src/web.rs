@@ -2,9 +2,9 @@ use crate::analyzer;
 use crate::config::{AppConfig, FacebookCredentials};
 use crate::db::{Database, NewJob};
 use crate::facebook::FacebookClient;
-use crate::scheduler;
+use crate::scheduler::{self, CancelMap, ProgressMap};
 use anyhow::Result;
-use axum::extract::{Path, Request, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::{header, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
@@ -12,13 +12,16 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{Local, Utc};
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use tracing::{error, info};
 
 pub struct AppState {
     pub cfg: AppConfig,
     pub db: Arc<Database>,
     pub fb: Option<FacebookClient>,
+    pub progress: ProgressMap,
+    pub cancel_map: CancelMap,
 }
 
 struct ApiError(anyhow::Error);
@@ -60,6 +63,71 @@ struct AnalyzeResponse {
     size_text: String,
     suggested_caption: String,
     recommended_post_type: String,
+    thumbnail: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct AnalyzeProfileRequest {
+    url: String,
+    limit: Option<usize>,
+    sort_by: Option<String>,
+    page_id: Option<String>,
+}
+
+#[derive(Serialize)]
+struct ProfileVideoDto {
+    id: String,
+    title: String,
+    url: String,
+    duration_secs: Option<f64>,
+    duration_text: String,
+    view_count: Option<u64>,
+    like_count: Option<u64>,
+    uploader: String,
+    platform: String,
+    thumbnail: Option<String>,
+    suggested_caption: String,
+    already_exists: bool,
+}
+
+#[derive(Deserialize)]
+struct BatchItemRequest {
+    url: String,
+    title: String,
+    caption: String,
+    platform: String,
+    duration_secs: Option<f64>,
+    at: Option<String>,
+}
+
+#[derive(Serialize)]
+struct PageDto {
+    id: String,
+    name: String,
+    is_default: bool,
+}
+
+#[derive(Deserialize)]
+struct AddPageRequest {
+    page_id: String,
+    access_token: String,
+    #[serde(default)]
+    is_default: bool,
+}
+
+#[derive(Deserialize)]
+struct CreateBatchRequest {
+    items: Vec<BatchItemRequest>,
+    post_type: Option<String>,
+    page_id: Option<String>,
+}
+
+#[derive(Serialize)]
+struct CreateBatchResponse {
+    added_count: usize,
+    skipped_duplicates: usize,
+    first_slot: String,
+    last_slot: String,
 }
 
 #[derive(Deserialize)]
@@ -69,6 +137,7 @@ struct CreateJobRequest {
     caption: Option<String>,
     at: Option<String>,
     post_type: Option<String>,
+    page_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -81,6 +150,8 @@ struct CreateJobResponse {
 #[derive(Serialize)]
 struct JobDto {
     id: i64,
+    page_id: String,
+    page_name: String,
     source_url: String,
     platform: String,
     post_type: String,
@@ -90,39 +161,81 @@ struct JobDto {
     scheduled_local: String,
     fb_video_id: Option<String>,
     error_message: Option<String>,
+    progress: Option<String>,
 }
 
 pub async fn serve(cfg: AppConfig, port: u16) -> Result<()> {
     let db = Arc::new(Database::open(&cfg.db_path)?);
+    if let Ok(n) = db.reset_stuck_jobs() {
+        if n > 0 {
+            info!("Đã khôi phục {n} job bị gián đoạn từ phiên trước.");
+        }
+    }
+    let progress: ProgressMap = Arc::new(Mutex::new(HashMap::new()));
+    let cancel_map: CancelMap = Arc::new(Mutex::new(HashMap::new()));
     let fb = match FacebookCredentials::from_env() {
-        Ok(creds) => Some(FacebookClient::new(creds, cfg.facebook.clone())),
+        Ok(creds) => {
+            let client = FacebookClient::new(creds.clone(), cfg.facebook.clone());
+            let page_name = match client.check_auth().await {
+                Ok(info) => info.name,
+                Err(_) => "Fanpage Mặc Định".to_string(),
+            };
+            let _ = db.seed_default_page(&creds.page_id, &page_name, &creds.access_token);
+            Some(client)
+        }
         Err(e) => {
             error!("Chưa cấu hình đầy đủ .env cho Facebook: {e:#}");
             None
         }
     };
 
-    if let Some(ref fb_client) = fb {
+    {
         let bg_cfg = cfg.clone();
         let bg_db = Arc::clone(&db);
-        let bg_fb = fb_client.clone();
+        let bg_fb = fb.clone();
+        let bg_progress = Arc::clone(&progress);
+        let bg_cancel = Arc::clone(&cancel_map);
         tokio::spawn(async move {
-            if let Err(e) = scheduler::run_scheduler_loop_arc(bg_cfg, bg_db, bg_fb).await {
+            if let Err(e) = scheduler::run_scheduler_loop_arc(
+                bg_cfg,
+                bg_db,
+                bg_fb,
+                Some(bg_progress),
+                Some(bg_cancel),
+            )
+            .await
+            {
                 error!("Scheduler nền dừng với lỗi: {e:#}");
             }
         });
     }
 
-    let state = Arc::new(AppState { cfg, db, fb });
+    let state = Arc::new(AppState {
+        cfg,
+        db,
+        fb,
+        progress,
+        cancel_map,
+    });
 
     let app = Router::new()
         .route("/", get(index_handler))
         .route("/api/status", get(status_handler))
+        .route("/api/pages", get(list_pages_handler).post(add_page_handler))
+        .route("/api/pages/:id/default", post(set_default_page_handler))
+        .route("/api/pages/:id/delete", post(delete_page_handler))
         .route("/api/analyze", post(analyze_handler))
+        .route("/api/analyze-profile", post(analyze_profile_handler))
+        .route("/api/thumb", get(thumb_handler))
         .route("/api/jobs", get(list_jobs_handler).post(create_job_handler))
+        .route("/api/jobs/batch", post(create_batch_handler))
+        .route("/api/jobs/clear-history", post(clear_history_handler))
+        .route("/api/jobs/retry-failed", post(retry_failed_handler))
         .route("/api/jobs/:id/upload-now", post(upload_now_handler))
         .route("/api/jobs/:id/retry", post(retry_handler))
         .route("/api/jobs/:id/cancel", post(cancel_handler))
+        .route("/api/jobs/:id/reset", post(reset_handler))
+        .route("/api/jobs/:id/delete", post(delete_handler))
         .layer(middleware::from_fn(cors_middleware))
         .with_state(state);
 
@@ -165,6 +278,16 @@ async fn index_handler() -> Html<&'static str> {
 
 async fn status_handler(State(state): State<Arc<AppState>>) -> Json<StatusResponse> {
     let slots = state.cfg.scheduler.slots.clone();
+    if let Ok(pages) = state.db.list_pages() {
+        if let Some(default_page) = pages.into_iter().next() {
+            return Json(StatusResponse {
+                page_id: Some(default_page.id),
+                page_name: Some(default_page.name),
+                auth_error: None,
+                slots,
+            });
+        }
+    }
     match state.fb {
         Some(ref fb) => match fb.check_auth().await {
             Ok(page) => Json(StatusResponse {
@@ -225,19 +348,64 @@ async fn analyze_handler(
         size_text,
         suggested_caption,
         recommended_post_type,
+        thumbnail: meta.thumbnail,
     }))
+}
+
+#[derive(Deserialize)]
+struct ThumbQuery {
+    url: String,
+}
+
+async fn thumb_handler(Query(q): Query<ThumbQuery>) -> Response {
+    let url = q.url.trim();
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let client = reqwest::Client::new();
+    match client
+        .get(url)
+        .header("User-Agent", "Mozilla/5.0")
+        .send()
+        .await
+    {
+        Ok(resp) if resp.status().is_success() => {
+            let ct = resp
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("image/jpeg")
+                .to_string();
+            if let Ok(bytes) = resp.bytes().await {
+                return ([(header::CONTENT_TYPE, ct)], bytes).into_response();
+            }
+            StatusCode::BAD_GATEWAY.into_response()
+        }
+        _ => StatusCode::BAD_GATEWAY.into_response(),
+    }
 }
 
 async fn list_jobs_handler(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<Vec<JobDto>>, ApiError> {
     let jobs = state.db.list_jobs(None)?;
+    let pages = state.db.list_pages().unwrap_or_default();
+    let page_names: HashMap<String, String> = pages.into_iter().map(|p| (p.id, p.name)).collect();
+    let progress_snapshot = state.progress.lock().unwrap().clone();
     let dtos = jobs
         .into_iter()
         .rev()
-        .map(|j| JobDto {
-            id: j.id,
-            source_url: j.source_url,
+        .map(|j| {
+            let page_name = page_names
+                .get(&j.page_id)
+                .cloned()
+                .unwrap_or_else(|| j.page_id.clone());
+            JobDto {
+                progress: progress_snapshot.get(&j.id).cloned(),
+                id: j.id,
+                page_id: j.page_id,
+                page_name,
+                source_url: j.source_url,
             platform: j.platform,
             post_type: j.post_type,
             title: j.title,
@@ -250,6 +418,7 @@ async fn list_jobs_handler(
                 .to_string(),
             fb_video_id: j.fb_video_id,
             error_message: j.error_message,
+            }
         })
         .collect();
     Ok(Json(dtos))
@@ -285,6 +454,15 @@ async fn create_job_handler(
         meta.duration_secs,
     );
 
+    let target_page_id = resolve_target_page_id(&state, req.page_id.as_deref())?;
+
+    if let Some((dup_id, dup_status)) = state.db.find_duplicate_for_page(&target_page_id, &url)? {
+        return Err(anyhow::anyhow!(
+            "Video này đã có trên Fanpage (Job #{dup_id} - trạng thái: {dup_status}), bỏ qua để tránh đăng trùng!"
+        )
+        .into());
+    }
+
     let is_now = req
         .at
         .as_deref()
@@ -293,12 +471,20 @@ async fn create_job_handler(
     let scheduled_at = match req.at {
         Some(ref s) if !s.trim().is_empty() => scheduler::parse_schedule_time(s)?,
         _ => {
-            let taken = state.db.find_taken_slots()?;
+            let taken = state.db.find_taken_slots(&target_page_id)?;
             scheduler::next_available_slot(&state.cfg.scheduler.slots, &taken, Utc::now())?
         }
     };
 
+    if let Some((dup_id, dup_status)) = state.db.find_duplicate_for_page(&target_page_id, &url)? {
+        return Err(anyhow::anyhow!(
+            "Video này đã có trên Fanpage (Job #{dup_id} - trạng thái: {dup_status}), bỏ qua để tránh đăng trùng!"
+        )
+        .into());
+    }
+
     let id = state.db.insert_job(&NewJob {
+        page_id: target_page_id.clone(),
         source_url: url,
         platform: meta.platform,
         post_type: resolved_type.clone(),
@@ -309,13 +495,14 @@ async fn create_job_handler(
     })?;
 
     if is_now {
-        if let Some(ref fb) = state.fb {
+        if let Some(fb) = resolve_fb_client(&state, &target_page_id) {
             if let Some(job) = state.db.get_job(id)? {
                 let bg_cfg = state.cfg.clone();
                 let bg_db = Arc::clone(&state.db);
-                let bg_fb = fb.clone();
+                let bg_progress = Arc::clone(&state.progress);
+                let bg_cancel = Arc::clone(&state.cancel_map);
                 tokio::spawn(async move {
-                    if let Err(e) = scheduler::process_single_job(&bg_cfg, &bg_db, &bg_fb, &job).await {
+                    if let Err(e) = scheduler::process_single_job(&bg_cfg, &bg_db, &fb, &job, Some(&bg_progress), Some(&bg_cancel)).await {
                         error!("Lỗi đăng ngay job #{}: {e:#}", job.id);
                     }
                 });
@@ -335,25 +522,162 @@ async fn create_job_handler(
     }))
 }
 
+async fn analyze_profile_handler(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<AnalyzeProfileRequest>,
+) -> Result<Json<Vec<ProfileVideoDto>>, ApiError> {
+    let url = req.url.trim();
+    if url.is_empty() {
+        return Err(anyhow::anyhow!("URL profile/kênh không được để trống").into());
+    }
+    let limit = req.limit.unwrap_or(15);
+    let is_top_views = req.sort_by.as_deref() == Some("top_views");
+    let scan_limit = if limit == 0 || is_top_views {
+        0
+    } else {
+        (limit * 3).max(50).min(500)
+    };
+
+    let cookie_args = state.cfg.yt_dlp_cookie_args();
+    let mut entries =
+        analyzer::analyze_profile(&state.cfg.yt_dlp_path, &cookie_args, url, scan_limit).await?;
+
+    let target_page_id = resolve_target_page_id(&state, req.page_id.as_deref()).unwrap_or_default();
+    if !target_page_id.is_empty() {
+        entries.retain(|e| {
+            state
+                .db
+                .find_duplicate_for_page(&target_page_id, &e.url)
+                .ok()
+                .flatten()
+                .is_none()
+        });
+    }
+
+    if is_top_views {
+        entries.sort_by(|a, b| b.view_count.unwrap_or(0).cmp(&a.view_count.unwrap_or(0)));
+    }
+    if limit > 0 {
+        entries.truncate(limit);
+    }
+
+    let dtos = entries
+        .into_iter()
+        .map(|e| {
+            let caption = state
+                .cfg
+                .format_caption(&e.title, &e.uploader, &e.platform, &e.url);
+            ProfileVideoDto {
+                id: e.id,
+                title: e.title,
+                url: e.url,
+                duration_secs: e.duration_secs,
+                duration_text: analyzer::format_duration(e.duration_secs),
+                view_count: e.view_count,
+                like_count: e.like_count,
+                uploader: e.uploader,
+                platform: e.platform,
+                thumbnail: e.thumbnail,
+                suggested_caption: caption,
+                already_exists: false,
+            }
+        })
+        .collect();
+
+    Ok(Json(dtos))
+}
+
+async fn create_batch_handler(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<CreateBatchRequest>,
+) -> Result<Json<CreateBatchResponse>, ApiError> {
+    if req.items.is_empty() {
+        return Err(anyhow::anyhow!("Chưa chọn video nào để thêm vào lịch").into());
+    }
+
+    let target_page_id = resolve_target_page_id(&state, req.page_id.as_deref())?;
+    let mut taken = state.db.find_taken_slots(&target_page_id)?;
+    let mut first_slot = String::new();
+    let mut last_slot = String::new();
+    let mut added_count = 0usize;
+    let mut skipped_duplicates = 0usize;
+
+    for item in req.items {
+        if state
+            .db
+            .find_duplicate_for_page(&target_page_id, &item.url)?
+            .is_some()
+        {
+            skipped_duplicates += 1;
+            continue;
+        }
+        let sched = match item.at {
+            Some(ref s) if !s.trim().is_empty() => scheduler::parse_schedule_time(s)?,
+            _ => scheduler::next_available_slot(&state.cfg.scheduler.slots, &taken, Utc::now())?,
+        };
+        taken.push(sched);
+
+        let local_str = sched
+            .with_timezone(&Local)
+            .format("%Y-%m-%d %H:%M")
+            .to_string();
+        if first_slot.is_empty() {
+            first_slot = local_str.clone();
+        }
+        last_slot = local_str;
+
+        let plat_lower = item.platform.to_lowercase();
+        let url_lower = item.url.to_lowercase();
+        let likely_vertical = plat_lower.contains("tiktok")
+            || plat_lower.contains("instagram")
+            || url_lower.contains("/shorts/")
+            || url_lower.contains("/reel");
+
+        let resolved_type = scheduler::resolve_post_type(
+            req.post_type.as_deref(),
+            likely_vertical,
+            item.duration_secs,
+        );
+
+        state.db.insert_job(&NewJob {
+            page_id: target_page_id.clone(),
+            source_url: item.url,
+            platform: item.platform,
+            post_type: resolved_type,
+            title: item.title,
+            caption: item.caption,
+            duration_secs: item.duration_secs,
+            scheduled_at: sched,
+        })?;
+        added_count += 1;
+    }
+
+    Ok(Json(CreateBatchResponse {
+        added_count,
+        skipped_duplicates,
+        first_slot,
+        last_slot,
+    }))
+}
+
 async fn upload_now_handler(
     State(state): State<Arc<AppState>>,
     Path(id): Path<i64>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let fb = state
-        .fb
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!("Chưa cấu hình Facebook trong .env"))?
-        .clone();
-
     let job = state
         .db
         .get_job(id)?
         .ok_or_else(|| anyhow::anyhow!("Không tìm thấy job #{id}"))?;
 
+    let fb = resolve_fb_client(&state, &job.page_id)
+        .ok_or_else(|| anyhow::anyhow!("Chưa tìm thấy token cho Fanpage {}", job.page_id))?;
+
     let bg_cfg = state.cfg.clone();
     let bg_db = Arc::clone(&state.db);
+    let bg_progress = Arc::clone(&state.progress);
+    let bg_cancel = Arc::clone(&state.cancel_map);
     tokio::spawn(async move {
-        if let Err(e) = scheduler::process_single_job(&bg_cfg, &bg_db, &fb, &job).await {
+        if let Err(e) = scheduler::process_single_job(&bg_cfg, &bg_db, &fb, &job, Some(&bg_progress), Some(&bg_cancel)).await {
             error!("Lỗi upload-now job #{id}: {e:#}");
         }
     });
@@ -361,6 +685,92 @@ async fn upload_now_handler(
     Ok(Json(serde_json::json!({
         "message": format!("Đang tải và đăng job #{id} lên Facebook...")
     })))
+}
+
+fn resolve_target_page_id(state: &AppState, requested: Option<&str>) -> Result<String> {
+    if let Some(pid) = requested.map(str::trim).filter(|s| !s.is_empty()) {
+        return Ok(pid.to_string());
+    }
+    let pages = state.db.list_pages()?;
+    if let Some(first) = pages.into_iter().next() {
+        return Ok(first.id);
+    }
+    anyhow::bail!("Chưa có Fanpage nào được cấu hình. Hãy thêm Fanpage trước.")
+}
+
+fn resolve_fb_client(state: &AppState, page_id: &str) -> Option<FacebookClient> {
+    if !page_id.is_empty() {
+        if let Ok(Some(page)) = state.db.get_page(page_id) {
+            return Some(FacebookClient::new(
+                FacebookCredentials {
+                    page_id: page.id,
+                    access_token: page.access_token,
+                },
+                state.cfg.facebook.clone(),
+            ));
+        }
+    }
+    state.fb.clone()
+}
+
+async fn list_pages_handler(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Vec<PageDto>>, ApiError> {
+    let pages = state.db.list_pages()?;
+    Ok(Json(
+        pages
+            .into_iter()
+            .map(|p| PageDto {
+                id: p.id,
+                name: p.name,
+                is_default: p.is_default,
+            })
+            .collect(),
+    ))
+}
+
+async fn add_page_handler(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<AddPageRequest>,
+) -> Result<Json<PageDto>, ApiError> {
+    let pid = req.page_id.trim();
+    let tok = req.access_token.trim();
+    if pid.is_empty() || tok.is_empty() {
+        return Err(anyhow::anyhow!("Page ID và Access Token không được để trống").into());
+    }
+    let info = FacebookClient::resolve_page(&state.cfg.facebook.api_version, pid, tok).await?;
+    let final_token = info.access_token.unwrap_or_else(|| tok.to_string());
+    state
+        .db
+        .upsert_page(&info.id, &info.name, &final_token, req.is_default)?;
+
+    Ok(Json(PageDto {
+        id: info.id,
+        name: info.name,
+        is_default: req.is_default,
+    }))
+}
+
+async fn set_default_page_handler(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if state.db.set_default_page(&id)? {
+        Ok(Json(serde_json::json!({ "message": "Đã đặt làm Fanpage mặc định." })))
+    } else {
+        Err(anyhow::anyhow!("Không tìm thấy Fanpage {id}").into())
+    }
+}
+
+async fn delete_page_handler(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if state.db.delete_page(&id)? {
+        Ok(Json(serde_json::json!({ "message": "Đã xóa Fanpage khỏi danh sách." })))
+    } else {
+        Err(anyhow::anyhow!("Không tìm thấy Fanpage {id}").into())
+    }
 }
 
 async fn retry_handler(
@@ -380,6 +790,10 @@ async fn cancel_handler(
     State(state): State<Arc<AppState>>,
     Path(id): Path<i64>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    if let Some(notify) = state.cancel_map.lock().unwrap().get(&id).cloned() {
+        notify.notify_waiters();
+    }
+    state.progress.lock().unwrap().remove(&id);
     if state.db.cancel_job(id)? {
         Ok(Json(serde_json::json!({
             "message": format!("Đã hủy job #{id}.")
@@ -387,4 +801,52 @@ async fn cancel_handler(
     } else {
         Err(anyhow::anyhow!("Không thể hủy job #{id}").into())
     }
+}
+
+async fn reset_handler(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<i64>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if let Some(notify) = state.cancel_map.lock().unwrap().get(&id).cloned() {
+        notify.notify_waiters();
+    }
+    state.progress.lock().unwrap().remove(&id);
+    if state.db.reset_job(id)? {
+        Ok(Json(serde_json::json!({
+            "message": format!("Đã đặt lại job #{id} về hàng đợi.")
+        })))
+    } else {
+        Err(anyhow::anyhow!("Không thể đặt lại job #{id}").into())
+    }
+}
+
+async fn delete_handler(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<i64>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if state.db.delete_job(id)? {
+        Ok(Json(serde_json::json!({
+            "message": format!("Đã xóa job #{id} khỏi lịch sử.")
+        })))
+    } else {
+        Err(anyhow::anyhow!("Không thể xóa job #{id} (đang chạy hoặc không tồn tại)").into())
+    }
+}
+
+async fn clear_history_handler(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let count = state.db.clear_history()?;
+    Ok(Json(serde_json::json!({
+        "message": format!("Đã xóa {count} mục lịch sử (đã đăng / lỗi / đã hủy).")
+    })))
+}
+
+async fn retry_failed_handler(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let count = state.db.retry_all_failed()?;
+    Ok(Json(serde_json::json!({
+        "message": format!("Đã đưa {count} bài bị lỗi quay lại hàng đợi.")
+    })))
 }

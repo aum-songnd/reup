@@ -3,62 +3,170 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>FB Reup Studio — Quản lý & Lập lịch Video</title>
+  <title>Meta Business Suite — FB Reup Studio</title>
   <style>
     :root {
-      --bg: #0f172a;
-      --card: #1e293b;
-      --card-2: #273449;
-      --border: #334155;
-      --text: #f1f5f9;
-      --muted: #94a3b8;
-      --primary: #3b82f6;
-      --primary-hover: #2563eb;
-      --success: #10b981;
-      --warning: #f59e0b;
-      --danger: #ef4444;
-      --info: #06b6d4;
+      --bg: #f0f2f5;
+      --surface: #ffffff;
+      --surface-2: #f7f8fa;
+      --border: #e4e6eb;
+      --text: #1c1e21;
+      --muted: #65676b;
+      --blue: #0866ff;
+      --blue-hover: #075ce5;
+      --blue-soft: #e7f3ff;
+      --green: #2e8b57;
+      --green-soft: #e6f4ea;
+      --amber: #b45309;
+      --amber-soft: #fef3c7;
+      --red: #dc2626;
+      --red-soft: #fee2e2;
+      --cyan: #0e7490;
+      --cyan-soft: #cffafe;
+      --shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
       background: var(--bg);
       color: var(--text);
-      line-height: 1.5;
+      font-size: 14px;
+      line-height: 1.45;
     }
-    .container {
-      max-width: 1120px;
-      margin: 0 auto;
-      padding: 24px 16px 64px;
+    .layout {
+      display: flex;
+      min-height: 100vh;
     }
-    header {
+    /* Sidebar */
+    .sidebar {
+      width: 248px;
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      padding: 16px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      flex-shrink: 0;
+      position: sticky;
+      top: 0;
+      height: 100vh;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 4px 8px;
+      font-weight: 700;
+      font-size: 16px;
+      color: var(--text);
+    }
+    .brand-logo {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      background: linear-gradient(135deg, #0866ff, #00c6ff);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 15px;
+    }
+    .page-card {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .page-avatar {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      background: var(--blue);
+      color: #fff;
+      font-weight: 700;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+    .page-meta { min-width: 0; }
+    .page-name {
+      font-weight: 600;
+      font-size: 13px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .page-id {
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .nav {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .nav-btn {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      text-align: left;
+      padding: 10px 12px;
+      border: none;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--text);
+      font-size: 14px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .nav-btn:hover { background: var(--bg); }
+    .nav-btn.active {
+      background: var(--blue-soft);
+      color: var(--blue);
+      font-weight: 600;
+    }
+    .sidebar-footer {
+      margin-top: auto;
+      padding: 12px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .sidebar-footer strong {
+      display: block;
+      color: var(--text);
+      margin-bottom: 4px;
+    }
+    /* Main */
+    .main {
+      flex: 1;
+      min-width: 0;
+      padding: 20px 28px 48px;
+    }
+    .topbar {
       display: flex;
       flex-wrap: wrap;
       justify-content: space-between;
       align-items: center;
-      gap: 16px;
-      margin-bottom: 24px;
-      padding-bottom: 16px;
-      border-bottom: 1px solid var(--border);
+      gap: 12px;
+      margin-bottom: 18px;
     }
-    .brand h1 {
+    .topbar h1 {
       margin: 0;
-      font-size: 22px;
+      font-size: 20px;
       font-weight: 700;
-      display: flex;
-      align-items: center;
-      gap: 10px;
     }
-    .brand p {
-      margin: 4px 0 0;
-      color: var(--muted);
-      font-size: 13px;
-    }
-    .status-bar {
+    .status-group {
       display: flex;
       flex-wrap: wrap;
-      gap: 10px;
+      gap: 8px;
       align-items: center;
     }
     .pill {
@@ -67,121 +175,248 @@
       gap: 6px;
       padding: 6px 12px;
       border-radius: 999px;
-      font-size: 13px;
-      font-weight: 500;
-      background: var(--card);
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--surface);
       border: 1px solid var(--border);
+      color: var(--text);
     }
     .dot {
       width: 8px;
       height: 8px;
       border-radius: 50%;
-      background: var(--success);
+      background: #31a24c;
     }
-    .dot.warn { background: var(--warning); }
-    .dot.err { background: var(--danger); }
-    .card {
-      background: var(--card);
+    .dot.err { background: var(--red); }
+    .dot.warn { background: #f59e0b; }
+
+    /* Stats */
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .stat-card {
+      background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 20px;
-      margin-bottom: 20px;
+      border-radius: 10px;
+      padding: 14px 16px;
+      box-shadow: var(--shadow);
     }
-    .card h2 {
-      margin: 0 0 14px;
-      font-size: 16px;
-      font-weight: 600;
+    .stat-label { font-size: 12px; color: var(--muted); font-weight: 500; }
+    .stat-val { font-size: 22px; font-weight: 700; margin-top: 4px; }
+
+    /* Cards */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px 20px;
+      box-shadow: var(--shadow);
+      margin-bottom: 18px;
     }
-    .row {
+    .card-header {
       display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
       gap: 10px;
+      margin-bottom: 14px;
+    }
+    .card-header h2 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+    }
+    .composer-grid {
+      display: grid;
+      grid-template-columns: 1.35fr 1fr;
+      gap: 20px;
+      align-items: start;
+    }
+    @media (max-width: 900px) {
+      .layout { flex-direction: column; }
+      .sidebar { width: 100%; height: auto; position: static; border-right: none; border-bottom: 1px solid var(--border); }
+      .composer-grid { grid-template-columns: 1fr; }
+    }
+    .url-row {
+      display: flex;
+      gap: 8px;
       flex-wrap: wrap;
     }
-    input[type="text"], input[type="url"], textarea, select {
+    input[type="text"], input[type="url"], input[type="datetime-local"], textarea, select {
       width: 100%;
-      background: var(--bg);
-      border: 1px solid var(--border);
+      background: var(--surface);
+      border: 1px solid #ccd0d5;
       color: var(--text);
       border-radius: 8px;
-      padding: 10px 12px;
+      padding: 9px 12px;
       font-size: 14px;
       font-family: inherit;
       outline: none;
     }
     input:focus, textarea:focus, select:focus {
-      border-color: var(--primary);
+      border-color: var(--blue);
+      box-shadow: 0 0 0 2px rgba(8, 102, 255, 0.15);
     }
-    .input-grow { flex: 1; min-width: 240px; }
-    button {
-      border: none;
-      border-radius: 8px;
-      padding: 10px 16px;
-      font-size: 14px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: background 0.15s, opacity 0.15s;
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-    }
-    button:disabled { opacity: 0.55; cursor: not-allowed; }
-    .btn-primary { background: var(--primary); color: #fff; }
-    .btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
-    .btn-success { background: var(--success); color: #052e16; }
-    .btn-success:hover:not(:disabled) { opacity: 0.9; }
-    .btn-ghost {
-      background: var(--card-2);
-      color: var(--text);
-      border: 1px solid var(--border);
-      padding: 6px 10px;
-      font-size: 12px;
-    }
-    .btn-ghost:hover:not(:disabled) { background: var(--border); }
-    .btn-danger {
-      background: rgba(239, 68, 68, 0.15);
-      color: #fca5a5;
-      border: 1px solid rgba(239, 68, 68, 0.35);
-      padding: 6px 10px;
-      font-size: 12px;
-    }
-    .btn-danger:hover:not(:disabled) { background: rgba(239, 68, 68, 0.25); }
-    .preview-box {
-      margin-top: 16px;
-      padding: 16px;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      display: none;
-    }
-    .preview-box.active { display: block; }
-    .meta-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-      gap: 10px;
-      margin-bottom: 14px;
-      font-size: 13px;
-    }
-    .meta-item {
-      background: var(--card);
-      padding: 8px 10px;
-      border-radius: 6px;
-      border: 1px solid var(--border);
-    }
-    .meta-item span { display: block; color: var(--muted); font-size: 11px; }
+    .grow { flex: 1; min-width: 220px; }
     label {
       display: block;
       font-size: 12px;
+      font-weight: 600;
       color: var(--muted);
-      margin: 10px 0 4px;
+      margin: 12px 0 5px;
     }
-    .sched-row {
+    button {
+      border: none;
+      border-radius: 8px;
+      padding: 9px 16px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: background 0.15s, opacity 0.15s;
+    }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-blue { background: var(--blue); color: #fff; }
+    .btn-blue:hover:not(:disabled) { background: var(--blue-hover); }
+    .btn-secondary {
+      background: #e4e6eb;
+      color: var(--text);
+    }
+    .btn-secondary:hover:not(:disabled) { background: #d8dadf; }
+    .btn-sm { padding: 6px 10px; font-size: 12px; }
+    .btn-danger-soft {
+      background: var(--red-soft);
+      color: var(--red);
+      padding: 6px 10px;
+      font-size: 12px;
+    }
+    .btn-danger-soft:hover:not(:disabled) { background: #fecaca; }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    @media (max-width: 600px) { .form-grid { grid-template-columns: 1fr; } }
+
+    /* Facebook Post Preview */
+    .fb-preview {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+    }
+    .fb-preview-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+      text-transform: uppercase;
+      margin-bottom: 10px;
+    }
+    .fb-post {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+    }
+    .fb-post-head {
       display: flex;
-      flex-wrap: wrap;
-      gap: 12px;
-      align-items: flex-end;
-      margin-top: 14px;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
     }
-    .sched-field { min-width: 200px; flex: 1; }
+    .fb-post-caption {
+      font-size: 13px;
+      white-space: pre-wrap;
+      margin-bottom: 10px;
+      color: var(--text);
+    }
+    .fb-video-box {
+      position: relative;
+      background: #18191a;
+      color: #e4e6eb;
+      border-radius: 8px;
+      overflow: hidden;
+      min-height: 140px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+      font-size: 12px;
+    }
+    .fb-video-box img {
+      width: 100%;
+      max-height: 280px;
+      object-fit: cover;
+      display: block;
+    }
+    .fb-video-overlay {
+      padding: 14px;
+      width: 100%;
+    }
+    .fb-video-box.has-thumb .fb-video-overlay {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(to top, rgba(0,0,0,0.82) 0%, rgba(0,0,0,0.25) 55%, rgba(0,0,0,0.15) 100%);
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      align-items: flex-start;
+      text-align: left;
+    }
+    .fb-play-btn {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 48px;
+      height: 48px;
+      border-radius: 50%;
+      background: rgba(0, 0, 0, 0.65);
+      border: 2px solid rgba(255, 255, 255, 0.9);
+      color: #fff;
+      font-size: 18px;
+      display: none;
+      place-items: center;
+    }
+    .fb-video-box.has-thumb .fb-play-btn { display: grid; }
+    .fb-video-box strong {
+      display: block;
+      font-size: 13px;
+      color: #fff;
+      margin-bottom: 4px;
+    }
+
+    /* Tabs */
+    .tabs {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .tab {
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--bg);
+      color: var(--muted);
+      border: 1px solid transparent;
+      cursor: pointer;
+    }
+    .tab.active {
+      background: var(--blue-soft);
+      color: var(--blue);
+      border-color: rgba(8, 102, 255, 0.25);
+    }
+
+    /* Table */
     table {
       width: 100%;
       border-collapse: collapse;
@@ -195,41 +430,74 @@
     }
     th {
       color: var(--muted);
-      font-weight: 600;
       font-size: 12px;
-      text-transform: uppercase;
-      letter-spacing: 0.03em;
+      font-weight: 600;
+      background: var(--surface-2);
     }
     .badge {
       display: inline-block;
-      padding: 3px 8px;
-      border-radius: 6px;
+      padding: 3px 9px;
+      border-radius: 999px;
       font-size: 11px;
-      font-weight: 600;
+      font-weight: 700;
       text-transform: uppercase;
     }
-    .badge-pending { background: rgba(148, 163, 184, 0.2); color: #cbd5e1; }
-    .badge-downloading, .badge-uploading { background: rgba(6, 182, 212, 0.2); color: #67e8f9; }
-    .badge-ready { background: rgba(59, 130, 246, 0.2); color: #93c5fd; }
-    .badge-published { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; }
-    .badge-failed { background: rgba(239, 68, 68, 0.2); color: #fca5a5; }
-    .badge-cancelled { background: rgba(100, 116, 139, 0.2); color: #94a3b8; }
+    .badge-pending { background: var(--amber-soft); color: var(--amber); }
+    .badge-downloading, .badge-uploading { background: var(--cyan-soft); color: var(--cyan); }
+    .badge-ready { background: var(--blue-soft); color: var(--blue); }
+    .badge-published { background: var(--green-soft); color: var(--green); }
+    .badge-scheduled_fb { background: #e0f2fe; color: #0369a1; }
+    .badge-failed { background: var(--red-soft); color: var(--red); }
+    .badge-cancelled { background: #e4e6eb; color: var(--muted); }
+    .type-tag {
+      display: inline-block;
+      margin-top: 4px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 700;
+      background: var(--bg);
+      color: var(--muted);
+      border: 1px solid var(--border);
+    }
+    .subtext { font-size: 12px; color: var(--muted); margin-top: 3px; word-break: break-all; }
+    .errtext { font-size: 12px; color: var(--red); margin-top: 4px; }
+    .prog-wrap {
+      margin-top: 6px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 8px;
+      max-width: 340px;
+    }
+    .prog-bar-bg {
+      height: 6px;
+      background: #dfe3e8;
+      border-radius: 999px;
+      overflow: hidden;
+      margin-bottom: 4px;
+    }
+    .prog-bar-fill {
+      height: 100%;
+      background: var(--blue);
+      border-radius: 999px;
+      transition: width 0.3s ease;
+    }
+    .prog-text { font-size: 11px; color: var(--cyan); font-weight: 600; }
     .actions { display: flex; gap: 6px; flex-wrap: wrap; }
-    .subtext { color: var(--muted); font-size: 12px; margin-top: 4px; }
-    .errtext { color: #fca5a5; font-size: 12px; margin-top: 4px; }
-    a { color: #60a5fa; text-decoration: none; }
+    a { color: var(--blue); text-decoration: none; font-weight: 500; }
     a:hover { text-decoration: underline; }
+
     .toast {
       position: fixed;
       bottom: 20px;
       right: 20px;
-      background: var(--card-2);
-      border: 1px solid var(--border);
-      color: var(--text);
+      background: #1c1e21;
+      color: #fff;
       padding: 12px 16px;
       border-radius: 10px;
       font-size: 13px;
-      box-shadow: 0 10px 25px rgba(0,0,0,0.4);
+      box-shadow: 0 8px 24px rgba(0,0,0,0.2);
       display: none;
       z-index: 99;
       max-width: 360px;
@@ -238,98 +506,456 @@
   </style>
 </head>
 <body>
-  <div class="container">
-    <header>
+  <div class="layout">
+    <aside class="sidebar">
       <div class="brand">
-        <h1>FB Reup Studio</h1>
-        <p id="slotsInfo">Khung giờ tự động: đang tải...</p>
+        <div class="brand-logo">M</div>
+        <span>Business Suite</span>
       </div>
-      <div class="status-bar">
-        <div class="pill" id="pagePill">
-          <span class="dot warn" id="pageDot"></span>
-          <span id="pageText">Đang kiểm tra Fanpage...</span>
+
+      <div class="page-card" style="flex-direction:column; align-items:stretch; gap:8px;">
+        <div style="display:flex; align-items:center; gap:10px;">
+          <div class="page-avatar" id="pageAvatar">CG</div>
+          <div class="page-meta" style="flex:1;">
+            <div class="page-name" id="sidePageName">Đang kết nối...</div>
+            <div class="page-id" id="sidePageId">ID: ---</div>
+          </div>
         </div>
-        <div class="pill">
-          <span class="dot" id="schedDot"></span>
-          <span id="schedText">Scheduler: Đang chạy ngầm</span>
+        <select id="activePageSelect" onchange="onPageSwitch()" style="font-size:12px; padding:6px 8px;"></select>
+        <button class="btn-secondary btn-sm" onclick="openPagesModal()" style="width:100%;">＋ Quản lý / Thêm Fanpage</button>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-btn active" onclick="switchComposerMode('single', this)">
+          <span>＋</span> Tạo bài đăng đơn lẻ
+        </button>
+        <button class="nav-btn" onclick="switchComposerMode('profile', this)">
+          <span>📚</span> Quét Profile / Kênh
+        </button>
+        <button class="nav-btn" onclick="scrollToSection('plannerCard', this)">
+          <span>📅</span> Công cụ lập lịch (Planner)
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <strong>Khung giờ tự động</strong>
+        <div id="slotsInfo">Đang tải...</div>
+        <div style="margin-top:6px;">Hệ thống tự dọn file tạm sau khi đăng xong.</div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div class="topbar">
+        <h1>Trình quản lý Reup Video</h1>
+        <div class="status-group">
+          <div class="pill">
+            <span class="dot warn" id="pageDot"></span>
+            <span id="pageText">Đang kiểm tra Fanpage...</span>
+          </div>
+          <div class="pill">
+            <span class="dot"></span>
+            <span>Scheduler: Đang chạy ngầm</span>
+          </div>
+          <button class="btn-secondary btn-sm" onclick="loadJobs()">Làm mới</button>
         </div>
       </div>
-    </header>
 
-    <section class="card">
-      <h2>1. Dán link video để phân tích & lên lịch</h2>
-      <div class="row">
-        <input id="urlInput" class="input-grow" type="url" placeholder="Dán link TikTok, YouTube, Facebook... vào đây" />
-        <button id="analyzeBtn" class="btn-primary" onclick="analyzeUrl()">Phân tích link</button>
+      <div class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-label">Tổng số bài</div>
+          <div class="stat-val" id="statTotal">0</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Đã xuất bản</div>
+          <div class="stat-val" style="color:var(--green);" id="statPublished">0</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Đang chờ lịch</div>
+          <div class="stat-val" style="color:var(--blue);" id="statPending">0</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Cần xử lý (Lỗi)</div>
+          <div class="stat-val" style="color:var(--red);" id="statFailed">0</div>
+        </div>
       </div>
 
-      <div id="previewBox" class="preview-box">
-        <div class="meta-grid" id="metaGrid"></div>
-
-        <label for="titleInput">Tiêu đề video</label>
-        <input id="titleInput" type="text" />
-
-        <label for="captionInput">Caption bài đăng</label>
-        <textarea id="captionInput" rows="3"></textarea>
-
-        <div class="sched-row">
-          <div class="sched-field">
-            <label for="postType">Loại bài đăng</label>
-            <select id="postType">
-              <option value="auto">Tự động (Dọc & ≤90s → Reel)</option>
-              <option value="both">Cả hai (Video thường + Reels)</option>
-              <option value="reel">Chỉ Facebook Reels</option>
-              <option value="video">Chỉ Video thường</option>
-            </select>
+      <section class="card" id="composerCard">
+        <div class="card-header">
+          <h2>Tạo bài viết / Facebook Reels</h2>
+          <div class="tabs">
+            <button class="tab active" id="tabSingle" onclick="switchComposerMode('single')">1 Video đơn lẻ</button>
+            <button class="tab" id="tabProfile" onclick="switchComposerMode('profile')">Quét Profile / Kênh (Hàng loạt)</button>
           </div>
-          <div class="sched-field">
-            <label for="schedMode">Thời điểm đăng</label>
-            <select id="schedMode" onchange="toggleCustomTime()">
-              <option value="auto">Tự xếp khung giờ trống tiếp theo</option>
-              <option value="now">Đăng ngay lập tức</option>
-              <option value="custom">Chọn giờ cụ thể (HH:MM hoặc YYYY-MM-DD HH:MM)</option>
-            </select>
-          </div>
-          <div class="sched-field" id="customTimeWrap" style="display:none;">
-            <label for="customTimeInput">Giờ đăng mong muốn</label>
-            <input id="customTimeInput" type="text" placeholder="Ví dụ: 20:30 hoặc 2026-12-08 09:00" />
-          </div>
+        </div>
+
+        <div class="composer-grid" id="singleModeWrap">
           <div>
-            <button id="addJobBtn" class="btn-success" onclick="createJob()">Thêm vào hàng đợi</button>
+            <label for="urlInput">Link video nguồn (TikTok, YouTube, Instagram, Facebook)</label>
+            <div class="url-row">
+              <input id="urlInput" class="grow" type="url" placeholder="Dán link video vào đây..." />
+              <button id="analyzeBtn" class="btn-blue" onclick="analyzeUrl()">Phân tích link</button>
+            </div>
+
+            <div id="composerFields" style="display:none;">
+              <label for="titleInput">Tiêu đề video</label>
+              <input id="titleInput" type="text" oninput="updatePreview()" />
+
+              <label for="captionInput">Nội dung bài viết (Caption)</label>
+              <textarea id="captionInput" rows="3" oninput="updatePreview()"></textarea>
+
+              <div class="form-grid">
+                <div>
+                  <label for="postType">Đăng dưới dạng</label>
+                  <select id="postType" onchange="updatePreview()">
+                    <option value="auto">Tự động (Dọc &amp; ≤90s → Reel)</option>
+                    <option value="both">Cả hai (Video thường + Reels)</option>
+                    <option value="reel">Chỉ Facebook Reels</option>
+                    <option value="video">Chỉ Video thường</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="schedMode">Tùy chọn lên lịch</label>
+                  <select id="schedMode" onchange="toggleCustomTime()">
+                    <option value="auto">Tự xếp khung giờ trống</option>
+                    <option value="now">Đăng ngay lập tức</option>
+                    <option value="custom">Chọn giờ cụ thể</option>
+                  </select>
+                </div>
+              </div>
+
+              <div id="customTimeWrap" style="display:none;">
+                <label for="customTimeInput">Chọn ngày &amp; giờ đăng</label>
+                <input id="customTimeInput" type="datetime-local" />
+              </div>
+
+              <div style="margin-top:14px; display:flex; gap:8px;">
+                <button id="addJobBtn" class="btn-blue" onclick="createJob()">Lên lịch đăng</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="fb-preview">
+            <div class="fb-preview-title">Xem trước bài đăng</div>
+            <div class="fb-post">
+              <div class="fb-post-head">
+                <div class="page-avatar" style="width:32px;height:32px;font-size:12px;" id="prevAvatar">CG</div>
+                <div>
+                  <div style="font-weight:600;font-size:13px;" id="prevPageName">Có Gì Hay</div>
+                  <div style="font-size:11px;color:var(--muted);">Vừa xong · Công khai</div>
+                </div>
+              </div>
+              <div class="fb-post-caption" id="prevCaption">Dán link và bấm "Phân tích link" để xem trước nội dung bài đăng...</div>
+              <div class="fb-video-box" id="prevVideoBox">
+                <img id="prevThumb" style="display:none;" alt="Video banner" />
+                <div class="fb-play-btn">▶</div>
+                <div class="fb-video-overlay">
+                  <strong id="prevTitle">Chưa có video</strong>
+                  <span id="prevMeta">Hỗ trợ TikTok, Instagram, YouTube, Facebook</span>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
-      </div>
-    </section>
 
-    <section class="card">
-      <div class="row" style="justify-content: space-between; align-items: center; margin-bottom: 12px;">
-        <h2 style="margin:0;">2. Hàng đợi & Lịch sử đăng</h2>
-        <button class="btn-ghost" onclick="loadJobs()">Làm mới</button>
+        <div id="profileModeWrap" style="display:none;">
+          <label for="profileUrlInput">Link Profile / Kênh / Playlist (TikTok @user, YouTube @kênh, Instagram @user...)</label>
+          <div class="url-row">
+            <input id="profileUrlInput" class="grow" type="url" placeholder="Ví dụ: https://www.tiktok.com/@username hoặc https://www.youtube.com/@kenh/shorts" />
+            <select id="profileSort" style="width:175px;">
+              <option value="latest">Mới nhất</option>
+              <option value="top_views">Nhiều view nhất</option>
+            </select>
+            <select id="profileLimitMode" onchange="toggleProfileLimitInput()" style="width:145px;">
+              <option value="custom" selected>Nhập số lượng</option>
+              <option value="all">Tất cả video</option>
+            </select>
+            <input id="profileLimitInput" type="number" min="1" value="10" placeholder="Số lượng" style="width:95px;" />
+            <button id="scanProfileBtn" class="btn-blue" onclick="scanProfile()">Quét video từ kênh</button>
+          </div>
+
+          <div id="profileResultsWrap" style="display:none; margin-top:16px;">
+            <div class="card-header" style="margin-bottom:10px;">
+              <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                <strong id="profileCountText">Tìm thấy 0 video</strong>
+                <button class="btn-secondary btn-sm" onclick="toggleAllProfile(true)">Chọn tất cả</button>
+                <button class="btn-secondary btn-sm" onclick="toggleAllProfile(false)">Bỏ chọn</button>
+              </div>
+              <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                <select id="batchPostType" style="width:220px;">
+                  <option value="auto">Tự động (Dọc &amp; ≤90s → Reel)</option>
+                  <option value="both">Cả hai (Video thường + Reels)</option>
+                  <option value="reel">Chỉ Facebook Reels</option>
+                  <option value="video">Chỉ Video thường</option>
+                </select>
+                <button id="addBatchBtn" class="btn-blue" onclick="submitBatch()">Thêm vào lịch tự động</button>
+              </div>
+            </div>
+
+            <div id="profileList" style="max-height:380px; overflow-y:auto; border:1px solid var(--border); border-radius:8px; background:var(--surface-2);"></div>
+            <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px; padding:10px 12px; background:var(--surface-2); border:1px solid var(--border); border-radius:8px; font-size:12px;">
+              <strong>Hoặc tự rải giờ hàng loạt:</strong>
+              <span>Bắt đầu từ</span>
+              <input id="batchStartAt" type="datetime-local" style="width:190px; font-size:12px; padding:5px 8px;" />
+              <span>cách nhau</span>
+              <input id="batchGapHours" type="number" min="0.5" step="0.5" value="4" style="width:70px; font-size:12px; padding:5px 8px;" />
+              <span>tiếng</span>
+              <button class="btn-secondary btn-sm" onclick="applyBatchSchedule()">Áp dụng cho các video đã chọn</button>
+              <button class="btn-secondary btn-sm" onclick="clearBatchSchedule()">Đặt lại tự động</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card" id="plannerCard">
+        <div class="card-header">
+          <h2>Công cụ lập lịch &amp; Nội dung</h2>
+          <div class="tabs">
+            <button class="tab active" onclick="setFilter('all', this)">Tất cả</button>
+            <button class="tab" onclick="setFilter('pending', this)">Đang chờ</button>
+            <button class="tab" onclick="setFilter('published', this)">Đã đăng</button>
+            <button class="tab" onclick="setFilter('failed', this)">Bị lỗi</button>
+            <button class="btn-secondary btn-sm" onclick="retryAllFailed()">Thử lại tất cả lỗi</button>
+            <button class="btn-danger-soft" onclick="clearHistory()">Xóa lịch sử</button>
+          </div>
+        </div>
+
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Trạng thái</th>
+                <th>Nguồn &amp; Loại</th>
+                <th>Nội dung</th>
+                <th>Thời gian đăng</th>
+                <th>Thao tác</th>
+              </tr>
+            </thead>
+            <tbody id="jobsBody">
+              <tr><td colspan="6" style="color:var(--muted);">Đang tải dữ liệu...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="pagesModal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.45); z-index:100; place-items:center; padding:16px;">
+    <div class="card" style="width:100%; max-width:560px; max-height:90vh; overflow-y:auto; margin:0;">
+      <div class="card-header">
+        <h2>Quản lý nhiều Fanpage</h2>
+        <button class="btn-secondary btn-sm" onclick="closePagesModal()">Đóng</button>
       </div>
-      <div style="overflow-x:auto;">
-        <table>
-          <thead>
-            <tr>
-              <th>ID</th>
-              <th>Trạng thái</th>
-              <th>Nền tảng</th>
-              <th>Tiêu đề & Chi tiết</th>
-              <th>Lịch đăng</th>
-              <th>Thao tác</th>
-            </tr>
-          </thead>
-          <tbody id="jobsBody">
-            <tr><td colspan="6" style="color:var(--muted);">Đang tải dữ liệu...</td></tr>
-          </tbody>
-        </table>
+
+      <div id="pagesListModal" style="margin-bottom:16px;"></div>
+
+      <div style="border-top:1px solid var(--border); padding-top:14px;">
+        <h3 style="margin:0 0 8px; font-size:14px;">Thêm Fanpage mới</h3>
+        <div style="font-size:12px; color:var(--muted); margin-bottom:8px;">
+          Nhập <strong>Page ID</strong> và <strong>Page Token</strong> (hoặc dán luôn <strong>System User Token</strong> nếu Page đã gán cho <code>reup-bot</code>).
+        </div>
+        <label for="newPageId">Facebook Page ID</label>
+        <input id="newPageId" type="text" placeholder="Ví dụ: 123456789012345" />
+        <label for="newPageToken">Access Token</label>
+        <input id="newPageToken" type="text" placeholder="EAAO..." />
+        <div style="margin-top:12px; display:flex; gap:8px; justify-content:flex-end;">
+          <button id="savePageBtn" class="btn-blue" onclick="addNewPage()">Thêm Fanpage</button>
+        </div>
       </div>
-    </section>
+    </div>
   </div>
 
   <div id="toast" class="toast"></div>
 
   <script>
     let currentPageId = "";
+    let allPages = [];
+    let allJobs = [];
+    let currentFilter = "all";
+    let analyzedMetaText = "Hỗ trợ TikTok, Instagram, YouTube, Facebook";
+
+    let profileVideos = [];
+
+    function switchComposerMode(mode, navBtn) {
+      document.getElementById("singleModeWrap").style.display = mode === "single" ? "grid" : "none";
+      document.getElementById("profileModeWrap").style.display = mode === "profile" ? "block" : "none";
+      document.getElementById("tabSingle").classList.toggle("active", mode === "single");
+      document.getElementById("tabProfile").classList.toggle("active", mode === "profile");
+      if (navBtn) {
+        document.querySelectorAll(".nav-btn").forEach(b => b.classList.remove("active"));
+        navBtn.classList.add("active");
+      }
+      document.getElementById("composerCard").scrollIntoView({ behavior: "smooth" });
+    }
+
+    function toggleProfileLimitInput() {
+      const mode = document.getElementById("profileLimitMode").value;
+      document.getElementById("profileLimitInput").style.display = mode === "custom" ? "block" : "none";
+    }
+
+    async function scanProfile() {
+      const url = document.getElementById("profileUrlInput").value.trim();
+      const limitMode = document.getElementById("profileLimitMode").value;
+      let limit = 0;
+      if (limitMode === "custom") {
+        limit = parseInt(document.getElementById("profileLimitInput").value, 10);
+        if (Number.isNaN(limit) || limit < 1) {
+          return showToast("Vui lòng nhập số lượng video hợp lệ (>= 1).");
+        }
+      }
+      const sort_by = document.getElementById("profileSort").value;
+      if (!url) return showToast("Vui lòng dán link Profile / Kênh / Playlist.");
+
+      const btn = document.getElementById("scanProfileBtn");
+      btn.disabled = true;
+      btn.textContent = "Đang quét...";
+      try {
+        const res = await fetch("/api/analyze-profile", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url, limit, sort_by, page_id: currentPageId })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Không thể quét profile");
+
+        profileVideos = data.map(v => ({ ...v, selected: !v.already_exists, custom_at: "" }));
+        renderProfileList();
+        document.getElementById("profileResultsWrap").style.display = "block";
+        showToast(`Đã quét được ${profileVideos.length} video!`);
+      } catch (e) {
+        showToast("Lỗi: " + e.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Quét video từ kênh";
+      }
+    }
+
+    function toggleAllProfile(checked) {
+      profileVideos.forEach(v => v.selected = checked);
+      renderProfileList();
+    }
+
+    function toggleProfileItem(idx) {
+      profileVideos[idx].selected = !profileVideos[idx].selected;
+      updateProfileCount();
+    }
+
+    function updateProfileCount() {
+      const selectedCount = profileVideos.filter(v => v.selected).length;
+      document.getElementById("profileCountText").textContent = `Tìm thấy ${profileVideos.length} video (đang chọn ${selectedCount})`;
+      document.getElementById("addBatchBtn").textContent = `Thêm ${selectedCount} video vào lịch tự động`;
+      document.getElementById("addBatchBtn").disabled = selectedCount === 0;
+    }
+
+    function setProfileItemTime(idx, val) {
+      profileVideos[idx].custom_at = val;
+    }
+
+    function applyBatchSchedule() {
+      const startVal = document.getElementById("batchStartAt").value;
+      const gapHours = parseFloat(document.getElementById("batchGapHours").value) || 4;
+      if (!startVal) return showToast("Vui lòng chọn thời gian bắt đầu.");
+      let currentMs = new Date(startVal).getTime();
+      if (Number.isNaN(currentMs)) return showToast("Thời gian bắt đầu không hợp lệ.");
+
+      profileVideos.forEach(v => {
+        if (v.selected) {
+          const d = new Date(currentMs - new Date().getTimezoneOffset() * 60000);
+          v.custom_at = d.toISOString().slice(0, 16);
+          currentMs += gapHours * 3600 * 1000;
+        }
+      });
+      renderProfileList();
+      showToast(`Đã rải giờ cách nhau ${gapHours} tiếng cho các video đã chọn!`);
+    }
+
+    function clearBatchSchedule() {
+      profileVideos.forEach(v => v.custom_at = "");
+      renderProfileList();
+      showToast("Đã đặt lại về tự xếp khung giờ trống.");
+    }
+
+    function formatCount(n) {
+      if (n === null || n === undefined) return null;
+      if (n >= 1000000) return (n / 1000000).toFixed(1) + "M";
+      if (n >= 1000) return (n / 1000).toFixed(1) + "K";
+      return String(n);
+    }
+
+    function renderProfileList() {
+      const list = document.getElementById("profileList");
+      list.innerHTML = profileVideos.map((v, idx) => {
+        const thumbHtml = v.thumbnail
+          ? `<img src="/api/thumb?url=${encodeURIComponent(v.thumbnail)}" style="width:72px;height:48px;object-fit:cover;border-radius:6px;flex-shrink:0;background:#18191a;" />`
+          : `<div style="width:72px;height:48px;border-radius:6px;background:#18191a;color:#fff;display:grid;place-items:center;font-size:11px;flex-shrink:0;">VIDEO</div>`;
+        const views = formatCount(v.view_count);
+        const likes = formatCount(v.like_count);
+        const stats = [
+          views ? `👁 ${views} view` : null,
+          likes ? `❤ ${likes}` : null
+        ].filter(Boolean).join(" · ");
+        const dupTag = v.already_exists
+          ? `<span class="badge badge-published" style="margin-left:6px;font-size:10px;">ĐÃ CÓ TRÊN PAGE</span>`
+          : "";
+        return `
+          <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 12px;border-bottom:1px solid var(--border);background:${v.already_exists ? 'var(--surface-2)' : 'var(--surface)'};">
+            <input type="checkbox" ${v.selected ? "checked" : ""} onchange="toggleProfileItem(${idx})" style="width:16px;height:16px;flex-shrink:0;cursor:pointer;" />
+            ${thumbHtml}
+            <div style="min-width:180px;flex:1;">
+              <div style="font-weight:600;color:var(--text);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(v.title)}${dupTag}</div>
+              <div style="font-size:11px;color:var(--muted);">${escapeHtml(v.platform)} · ${escapeHtml(v.uploader)} · ${escapeHtml(v.duration_text)}${stats ? ` · <strong style="color:var(--text);">${stats}</strong>` : ""}</div>
+            </div>
+            <div style="width:210px;flex-shrink:0;">
+              <div style="font-size:10px;color:var(--muted);margin-bottom:2px;">Giờ đăng riêng (để trống = tự xếp)</div>
+              <input type="datetime-local" value="${escapeHtml(v.custom_at || "")}" onchange="setProfileItemTime(${idx}, this.value)" style="font-size:11px;padding:5px 7px;" />
+            </div>
+          </div>
+        `;
+      }).join("");
+      updateProfileCount();
+    }
+
+    async function submitBatch() {
+      const selected = profileVideos.filter(v => v.selected);
+      if (!selected.length) return showToast("Vui lòng chọn ít nhất 1 video.");
+
+      const post_type = document.getElementById("batchPostType").value;
+      const btn = document.getElementById("addBatchBtn");
+      btn.disabled = true;
+      btn.textContent = "Đang lên lịch...";
+
+      try {
+        const res = await fetch("/api/jobs/batch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            page_id: currentPageId,
+            post_type,
+            items: selected.map(v => ({
+              url: v.url,
+              title: v.title,
+              caption: v.suggested_caption,
+              platform: v.platform,
+              duration_secs: v.duration_secs,
+              at: v.custom_at || null
+            }))
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Không thể thêm hàng loạt");
+
+        const skipNote = data.skipped_duplicates > 0 ? ` (bỏ qua ${data.skipped_duplicates} video trùng)` : "";
+        showToast(`Đã thêm ${data.added_count} video vào lịch (${data.first_slot} → ${data.last_slot})${skipNote}!`);
+        document.getElementById("profileResultsWrap").style.display = "none";
+        document.getElementById("profileUrlInput").value = "";
+        await loadJobs();
+      } catch (e) {
+        showToast("Lỗi: " + e.message);
+      } finally {
+        btn.disabled = false;
+        updateProfileCount();
+      }
+    }
 
     function showToast(msg) {
       const el = document.getElementById("toast");
@@ -338,28 +964,188 @@
       setTimeout(() => el.classList.remove("show"), 3500);
     }
 
+    function scrollToSection(id, btn) {
+      document.querySelectorAll(".nav-btn").forEach(b => b.classList.remove("active"));
+      if (btn) btn.classList.add("active");
+      document.getElementById(id).scrollIntoView({ behavior: "smooth" });
+    }
+
+    function setFilter(filter, btn) {
+      currentFilter = filter;
+      document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+      if (btn) btn.classList.add("active");
+      renderJobs();
+    }
+
     function toggleCustomTime() {
       const mode = document.getElementById("schedMode").value;
-      document.getElementById("customTimeWrap").style.display = mode === "custom" ? "block" : "none";
-      const btn = document.getElementById("addJobBtn");
-      btn.textContent = mode === "now" ? "Thêm & Đăng ngay" : "Thêm vào hàng đợi";
+      const wrap = document.getElementById("customTimeWrap");
+      wrap.style.display = mode === "custom" ? "block" : "none";
+      if (mode === "custom") {
+        const input = document.getElementById("customTimeInput");
+        if (!input.value) {
+          const now = new Date();
+          now.setMinutes(now.getMinutes() + 10 - now.getTimezoneOffset());
+          input.value = now.toISOString().slice(0, 16);
+        }
+      }
+      document.getElementById("addJobBtn").textContent = mode === "now" ? "Đăng ngay lập tức" : "Lên lịch đăng";
+    }
+
+    function updatePreview() {
+      const title = document.getElementById("titleInput").value.trim();
+      const caption = document.getElementById("captionInput").value;
+      const pType = document.getElementById("postType").value;
+      document.getElementById("prevCaption").textContent = caption || "(Không có caption)";
+      document.getElementById("prevTitle").textContent = title || "Video chưa có tiêu đề";
+      document.getElementById("prevMeta").textContent = `${analyzedMetaText} · Chế độ: ${pType.toUpperCase()}`;
+    }
+
+    async function loadPages() {
+      try {
+        const res = await fetch("/api/pages");
+        allPages = await res.json();
+        const sel = document.getElementById("activePageSelect");
+        if (!allPages.length) {
+          sel.innerHTML = `<option value="">Chưa có Fanpage</option>`;
+          return;
+        }
+        if (!currentPageId || !allPages.some(p => p.id === currentPageId)) {
+          currentPageId = allPages[0].id;
+        }
+        sel.innerHTML = allPages.map(p =>
+          `<option value="${escapeHtml(p.id)}" ${p.id === currentPageId ? "selected" : ""}>${escapeHtml(p.name)} (${escapeHtml(p.id)})</option>`
+        ).join("");
+        syncActivePageUI();
+        renderPagesModal();
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    function syncActivePageUI() {
+      const page = allPages.find(p => p.id === currentPageId) || allPages[0];
+      if (!page) return;
+      document.getElementById("sidePageName").textContent = page.name;
+      document.getElementById("sidePageId").textContent = `ID: ${page.id}`;
+      document.getElementById("prevPageName").textContent = page.name;
+      document.getElementById("pageText").textContent = `Đang chọn: ${page.name}`;
+      const initials = page.name.split(" ").slice(0, 2).map(w => w[0]).join("").toUpperCase();
+      document.getElementById("pageAvatar").textContent = initials || "FB";
+      document.getElementById("prevAvatar").textContent = initials || "FB";
+    }
+
+    function onPageSwitch() {
+      currentPageId = document.getElementById("activePageSelect").value;
+      syncActivePageUI();
+    }
+
+    function openPagesModal() {
+      renderPagesModal();
+      document.getElementById("pagesModal").style.display = "grid";
+    }
+
+    function closePagesModal() {
+      document.getElementById("pagesModal").style.display = "none";
+    }
+
+    function renderPagesModal() {
+      const box = document.getElementById("pagesListModal");
+      if (!allPages.length) {
+        box.innerHTML = `<div style="color:var(--muted);font-size:13px;">Chưa có Fanpage nào.</div>`;
+        return;
+      }
+      box.innerHTML = allPages.map(p => `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px;border:1px solid var(--border);border-radius:8px;margin-bottom:8px;background:var(--surface-2);">
+          <div>
+            <strong>${escapeHtml(p.name)}</strong> ${p.is_default ? '<span class="badge badge-published">Mặc định</span>' : ''}
+            <div class="subtext">ID: ${escapeHtml(p.id)}</div>
+          </div>
+          <div class="actions">
+            ${!p.is_default ? `<button class="btn-secondary btn-sm" onclick="setDefaultPage('${escapeHtml(p.id)}')">Đặt mặc định</button>` : ''}
+            ${allPages.length > 1 ? `<button class="btn-danger-soft" onclick="deletePage('${escapeHtml(p.id)}')">Xóa</button>` : ''}
+          </div>
+        </div>
+      `).join("");
+    }
+
+    async function addNewPage() {
+      const page_id = document.getElementById("newPageId").value.trim();
+      const access_token = document.getElementById("newPageToken").value.trim();
+      if (!page_id || !access_token) return showToast("Vui lòng nhập đầy đủ Page ID và Token.");
+
+      const btn = document.getElementById("savePageBtn");
+      btn.disabled = true;
+      btn.textContent = "Đang xác thực...";
+      try {
+        const res = await fetch("/api/pages", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ page_id, access_token, is_default: false })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Không thể thêm Fanpage");
+
+        showToast(`Đã thêm Fanpage: ${data.name}!`);
+        document.getElementById("newPageId").value = "";
+        document.getElementById("newPageToken").value = "";
+        currentPageId = data.id;
+        await loadPages();
+      } catch (e) {
+        showToast("Lỗi: " + e.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Thêm Fanpage";
+      }
+    }
+
+    async function setDefaultPage(id) {
+      try {
+        const res = await fetch(`/api/pages/${id}/default`, { method: "POST" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error);
+        currentPageId = id;
+        showToast(data.message);
+        await loadPages();
+      } catch (e) {
+        showToast("Lỗi: " + e.message);
+      }
+    }
+
+    async function deletePage(id) {
+      if (!confirm("Xóa Fanpage này khỏi danh sách?")) return;
+      try {
+        const res = await fetch(`/api/pages/${id}/delete`, { method: "POST" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error);
+        showToast(data.message);
+        await loadPages();
+      } catch (e) {
+        showToast("Lỗi: " + e.message);
+      }
     }
 
     async function loadStatus() {
       try {
         const res = await fetch("/api/status");
         const data = await res.json();
-        document.getElementById("slotsInfo").textContent =
-          "Khung giờ tự động: " + (data.slots.join(", ") || "Chưa cấu hình");
+        document.getElementById("slotsInfo").textContent = (data.slots || []).join(" · ") || "Chưa cấu hình";
+
         const dot = document.getElementById("pageDot");
         const text = document.getElementById("pageText");
         if (data.page_name) {
           currentPageId = data.page_id;
           dot.className = "dot";
-          text.textContent = `Fanpage: ${data.page_name} (${data.page_id})`;
+          text.textContent = `Đã kết nối: ${data.page_name}`;
+          document.getElementById("sidePageName").textContent = data.page_name;
+          document.getElementById("sidePageId").textContent = `ID: ${data.page_id}`;
+          document.getElementById("prevPageName").textContent = data.page_name;
+          const initials = data.page_name.split(" ").slice(0, 2).map(w => w[0]).join("").toUpperCase();
+          document.getElementById("pageAvatar").textContent = initials || "FB";
+          document.getElementById("prevAvatar").textContent = initials || "FB";
         } else {
           dot.className = "dot err";
-          text.textContent = data.auth_error || "Chưa kết nối Fanpage";
+          text.textContent = data.auth_error || "Lỗi kết nối Fanpage";
         }
       } catch (e) {
         console.error(e);
@@ -368,10 +1154,8 @@
 
     async function analyzeUrl() {
       const url = document.getElementById("urlInput").value.trim();
-      if (!url) {
-        showToast("Vui lòng dán link video trước.");
-        return;
-      }
+      if (!url) return showToast("Vui lòng dán link video trước.");
+
       const btn = document.getElementById("analyzeBtn");
       btn.disabled = true;
       btn.textContent = "Đang phân tích...";
@@ -385,17 +1169,23 @@
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Phân tích thất bại");
 
-        document.getElementById("metaGrid").innerHTML = `
-          <div class="meta-item"><span>Nền tảng</span><strong>${escapeHtml(data.platform)}</strong></div>
-          <div class="meta-item"><span>Tác giả/Kênh</span><strong>${escapeHtml(data.uploader)}</strong></div>
-          <div class="meta-item"><span>Thời lượng</span><strong>${escapeHtml(data.duration_text)}</strong></div>
-          <div class="meta-item"><span>Độ phân giải</span><strong>${escapeHtml(data.resolution_text)}</strong></div>
-          <div class="meta-item"><span>Dung lượng ước tính</span><strong>${escapeHtml(data.size_text)}</strong></div>
-        `;
+        analyzedMetaText = `${data.platform} · ${data.uploader} · ${data.duration_text} · ${data.resolution_text} (${data.size_text})`;
+        const box = document.getElementById("prevVideoBox");
+        const img = document.getElementById("prevThumb");
+        if (data.thumbnail) {
+          img.src = `/api/thumb?url=${encodeURIComponent(data.thumbnail)}`;
+          img.style.display = "block";
+          box.classList.add("has-thumb");
+        } else {
+          img.style.display = "none";
+          img.removeAttribute("src");
+          box.classList.remove("has-thumb");
+        }
         document.getElementById("titleInput").value = data.title;
         document.getElementById("captionInput").value = data.suggested_caption;
         document.getElementById("postType").value = data.recommended_post_type || "auto";
-        document.getElementById("previewBox").classList.add("active");
+        document.getElementById("composerFields").style.display = "block";
+        updatePreview();
         showToast("Phân tích link thành công!");
       } catch (e) {
         showToast("Lỗi: " + e.message);
@@ -415,10 +1205,7 @@
       if (mode === "now") at = "now";
       if (mode === "custom") {
         at = document.getElementById("customTimeInput").value.trim();
-        if (!at) {
-          showToast("Vui lòng nhập giờ đăng mong muốn.");
-          return;
-        }
+        if (!at) return showToast("Vui lòng nhập thời gian đăng.");
       }
 
       const btn = document.getElementById("addJobBtn");
@@ -427,14 +1214,16 @@
         const res = await fetch("/api/jobs", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ url, title, caption, at, post_type })
+          body: JSON.stringify({ url, title, caption, at, post_type, page_id: currentPageId })
         });
         const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Không thể thêm job");
+        if (!res.ok) throw new Error(data.error || "Không thể tạo bài đăng");
 
-        showToast(`Đã thêm job #${data.id} (lịch: ${data.scheduled_local})`);
+        showToast(`Đã tạo job #${data.id} (${data.scheduled_local})`);
         document.getElementById("urlInput").value = "";
-        document.getElementById("previewBox").classList.remove("active");
+        document.getElementById("composerFields").style.display = "none";
+        document.getElementById("prevThumb").style.display = "none";
+        document.getElementById("prevVideoBox").classList.remove("has-thumb");
         await loadJobs();
       } catch (e) {
         showToast("Lỗi: " + e.message);
@@ -446,65 +1235,147 @@
     async function loadJobs() {
       try {
         const res = await fetch("/api/jobs");
-        const jobs = await res.json();
-        const tbody = document.getElementById("jobsBody");
-        if (!jobs.length) {
-          tbody.innerHTML = `<tr><td colspan="6" style="color:var(--muted);">Chưa có video nào trong hàng đợi.</td></tr>`;
-          return;
-        }
-        tbody.innerHTML = jobs.map(j => {
-          let fbLink = "";
-          if (j.fb_video_id && currentPageId) {
-            if (j.fb_video_id.includes("video:") || j.fb_video_id.includes("reel:")) {
-              const links = j.fb_video_id.split(",").map(part => {
-                const [kind, id] = part.split(":");
-                if (kind === "reel") {
-                  return `<a href="https://www.facebook.com/reel/${id}/" target="_blank">Reel: ${id} ↗</a>`;
-                }
-                return `<a href="https://www.facebook.com/${currentPageId}/videos/${id}/" target="_blank">Video: ${id} ↗</a>`;
-              }).join(" &nbsp;|&nbsp; ");
-              fbLink = `<div class="subtext">${links}</div>`;
-            } else {
-              const fbUrl = j.post_type === "reel"
-                ? `https://www.facebook.com/reel/${j.fb_video_id}/`
-                : `https://www.facebook.com/${currentPageId}/videos/${j.fb_video_id}/`;
-              fbLink = `<div class="subtext">FB ${j.post_type === "reel" ? "Reel" : "Video"}: <a href="${fbUrl}" target="_blank">${j.fb_video_id} ↗</a></div>`;
-            }
-          } else if (j.fb_video_id) {
-            fbLink = `<div class="subtext">FB ID: ${escapeHtml(j.fb_video_id)}</div>`;
-          }
-          const typeLabel = j.post_type === "both" ? "VIDEO + REEL" : (j.post_type === "reel" ? "REEL" : "VIDEO");
-          const errLine = j.error_message
-            ? `<div class="errtext">Lỗi: ${escapeHtml(j.error_message)}</div>`
-            : "";
-
-          let btns = "";
-          if (j.status === "pending" || j.status === "ready") {
-            btns += `<button class="btn-ghost" onclick="jobAction(${j.id}, 'upload-now')">Đăng ngay</button>`;
-            btns += `<button class="btn-danger" onclick="jobAction(${j.id}, 'cancel')">Hủy</button>`;
-          } else if (j.status === "failed") {
-            btns += `<button class="btn-ghost" onclick="jobAction(${j.id}, 'retry')">Thử lại</button>`;
-            btns += `<button class="btn-danger" onclick="jobAction(${j.id}, 'cancel')">Hủy</button>`;
-          }
-
-          return `
-            <tr>
-              <td>#${j.id}</td>
-              <td><span class="badge badge-${j.status}">${j.status}</span></td>
-              <td>${escapeHtml(j.platform)}<div class="subtext">${typeLabel}</div></td>
-              <td>
-                <strong>${escapeHtml(j.title)}</strong>
-                <div class="subtext"><a href="${escapeHtml(j.source_url)}" target="_blank">${escapeHtml(j.source_url)}</a></div>
-                ${fbLink}
-                ${errLine}
-              </td>
-              <td>${escapeHtml(j.scheduled_local)}</td>
-              <td><div class="actions">${btns}</div></td>
-            </tr>
-          `;
-        }).join("");
+        allJobs = await res.json();
+        updateStats();
+        renderJobs();
       } catch (e) {
         console.error(e);
+      }
+    }
+
+    function updateStats() {
+      document.getElementById("statTotal").textContent = allJobs.length;
+      document.getElementById("statPublished").textContent = allJobs.filter(j => j.status === "published" || j.status === "scheduled_fb").length;
+      document.getElementById("statPending").textContent = allJobs.filter(j => ["pending", "downloading", "ready", "uploading"].includes(j.status)).length;
+      document.getElementById("statFailed").textContent = allJobs.filter(j => j.status === "failed").length;
+    }
+
+    function renderJobs() {
+      const tbody = document.getElementById("jobsBody");
+      const filtered = allJobs.filter(j => {
+        if (currentFilter === "all") return true;
+        if (currentFilter === "pending") return ["pending", "downloading", "ready", "uploading"].includes(j.status);
+        if (currentFilter === "published") return j.status === "published" || j.status === "scheduled_fb";
+        return j.status === currentFilter;
+      });
+
+      if (!filtered.length) {
+        tbody.innerHTML = `<tr><td colspan="6" style="color:var(--muted);">Không có bài đăng nào trong mục này.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = filtered.map(j => {
+        const jobPageId = j.page_id || currentPageId;
+        let fbLink = "";
+        if (j.fb_video_id && jobPageId) {
+          if (j.fb_video_id.includes("video:") || j.fb_video_id.includes("reel:")) {
+            const links = j.fb_video_id.split(",").map(part => {
+              const [kind, id] = part.split(":");
+              if (kind === "reel") {
+                return `<a href="https://www.facebook.com/reel/${id}/" target="_blank">Reel: ${id} ↗</a>`;
+              }
+              return `<a href="https://www.facebook.com/${jobPageId}/videos/${id}/" target="_blank">Video: ${id} ↗</a>`;
+            }).join(" &nbsp;|&nbsp; ");
+            fbLink = `<div class="subtext">${links}</div>`;
+          } else {
+            const fbUrl = j.post_type === "reel"
+              ? `https://www.facebook.com/reel/${j.fb_video_id}/`
+              : `https://www.facebook.com/${jobPageId}/videos/${j.fb_video_id}/`;
+            fbLink = `<div class="subtext">FB ${j.post_type === "reel" ? "Reel" : "Video"}: <a href="${fbUrl}" target="_blank">${j.fb_video_id} ↗</a></div>`;
+          }
+        } else if (j.fb_video_id) {
+          fbLink = `<div class="subtext">FB ID: ${escapeHtml(j.fb_video_id)}</div>`;
+        }
+
+        const errLine = j.error_message ? `<div class="errtext">Lỗi: ${escapeHtml(j.error_message)}</div>` : "";
+        const typeLabel = j.post_type === "both" ? "VIDEO + REEL" : (j.post_type === "reel" ? "REEL" : "VIDEO");
+
+        let progBlock = "";
+        if (j.status === "downloading" || j.progress) {
+          const progText = j.progress || "Đang tải video...";
+          const pctMatch = progText.match(/(\d+(?:\.\d+)?)%/);
+          const pct = pctMatch ? Math.min(100, Math.max(0, parseFloat(pctMatch[1]))) : 15;
+          progBlock = `
+            <div class="prog-wrap">
+              <div class="prog-bar-bg"><div class="prog-bar-fill" style="width:${pct}%"></div></div>
+              <div class="prog-text">⬇ ${escapeHtml(progText)}</div>
+            </div>`;
+        } else if (j.status === "uploading") {
+          const upText = j.progress || "Đang upload lên Facebook...";
+          const pctMatch = upText.match(/(\d+(?:\.\d+)?)%/);
+          const pct = pctMatch ? Math.min(100, Math.max(0, parseFloat(pctMatch[1]))) : 20;
+          progBlock = `
+            <div class="prog-wrap">
+              <div class="prog-bar-bg"><div class="prog-bar-fill" style="width:${pct}%"></div></div>
+              <div class="prog-text">⬆ ${escapeHtml(upText)}</div>
+            </div>`;
+        }
+
+        let btns = "";
+        if (j.status === "pending" || j.status === "ready") {
+          btns += `<button class="btn-blue btn-sm" onclick="jobAction(${j.id}, 'upload-now')">Đăng ngay</button>`;
+          btns += `<button class="btn-danger-soft" onclick="jobAction(${j.id}, 'cancel')">Hủy</button>`;
+        } else if (j.status === "downloading") {
+          btns += `<button class="btn-secondary btn-sm" onclick="jobAction(${j.id}, 'reset')">Đặt lại</button>`;
+          btns += `<button class="btn-danger-soft" onclick="jobAction(${j.id}, 'cancel')">Hủy tải</button>`;
+        } else if (j.status === "uploading") {
+          btns += `<button class="btn-secondary btn-sm" onclick="jobAction(${j.id}, 'reset')">Đặt lại</button>`;
+          btns += `<button class="btn-danger-soft" onclick="jobAction(${j.id}, 'cancel')">Hủy</button>`;
+        } else if (j.status === "failed") {
+          btns += `<button class="btn-secondary btn-sm" onclick="jobAction(${j.id}, 'retry')">Thử lại</button>`;
+          btns += `<button class="btn-danger-soft" onclick="jobAction(${j.id}, 'cancel')">Hủy</button>`;
+          btns += `<button class="btn-secondary btn-sm" onclick="jobAction(${j.id}, 'delete')">Xóa</button>`;
+        } else if (j.status === "published" || j.status === "scheduled_fb" || j.status === "cancelled") {
+          btns += `<button class="btn-secondary btn-sm" onclick="jobAction(${j.id}, 'delete')">Xóa</button>`;
+        }
+
+        const statusLabel = j.status === "scheduled_fb" ? "ĐÃ LÊN LỊCH FB" : j.status;
+
+        return `
+          <tr>
+            <td><strong>#${j.id}</strong></td>
+            <td><span class="badge badge-${j.status}">${statusLabel}</span></td>
+            <td>
+              <div>${escapeHtml(j.platform)}</div>
+              <span class="type-tag">${typeLabel}</span>
+              ${j.page_name ? `<div class="subtext" style="color:var(--blue);font-weight:600;">${escapeHtml(j.page_name)}</div>` : ''}
+            </td>
+            <td>
+              <strong>${escapeHtml(j.title)}</strong>
+              <div class="subtext"><a href="${escapeHtml(j.source_url)}" target="_blank">${escapeHtml(j.source_url)}</a></div>
+              ${progBlock}
+              ${fbLink}
+              ${errLine}
+            </td>
+            <td>${escapeHtml(j.scheduled_local)}</td>
+            <td><div class="actions">${btns}</div></td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    async function retryAllFailed() {
+      try {
+        const res = await fetch("/api/jobs/retry-failed", { method: "POST" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Thao tác thất bại");
+        showToast(data.message || "Đã đưa các bài lỗi quay lại hàng đợi!");
+        await loadJobs();
+      } catch (e) {
+        showToast("Lỗi: " + e.message);
+      }
+    }
+
+    async function clearHistory() {
+      if (!confirm("Xóa toàn bộ các bài đã đăng, bị lỗi và đã hủy khỏi bảng?")) return;
+      try {
+        const res = await fetch("/api/jobs/clear-history", { method: "POST" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Thao tác thất bại");
+        showToast(data.message || "Đã xóa lịch sử!");
+        await loadJobs();
+      } catch (e) {
+        showToast("Lỗi: " + e.message);
       }
     }
 
@@ -529,9 +1400,9 @@
         .replace(/"/g, "&quot;");
     }
 
-    loadStatus();
+    loadStatus().then(loadPages);
     loadJobs();
-    setInterval(loadJobs, 3000);
+    setInterval(loadJobs, 1500);
   </script>
 </body>
 </html>

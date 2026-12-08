@@ -28,3 +28,9 @@ poll_interval_secs = 30
 prefetch_downloads = true
 # Xóa file video local sau khi đăng thành công lên Facebook
 cleanup_after_upload = false
+# Số luồng tải song song cho mỗi video (yt-dlp -N)
+concurrent_fragments = 8
+# Số video tải cùng lúc trong hàng đợi
+max_concurrent_downloads = 3
+# Lên lịch thẳng lên mục "Đã lên lịch" của Fanpage Facebook
+schedule_on_facebook = true

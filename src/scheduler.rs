@@ -1,11 +1,17 @@
-use crate::config::AppConfig;
+use crate::config::{AppConfig, FacebookCredentials};
 use crate::db::{Database, VideoJob};
 use crate::downloader;
 use crate::facebook::FacebookClient;
 use anyhow::{Context, Result};
 use chrono::{DateTime, Duration, Local, NaiveDateTime, NaiveTime, TimeZone, Utc};
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use tokio::sync::{Notify, Semaphore};
 use tracing::{error, info, warn};
+
+pub type ProgressMap = Arc<Mutex<HashMap<i64, String>>>;
+pub type CancelMap = Arc<Mutex<HashMap<i64, Arc<Notify>>>>;
 
 /// Tính khung giờ trống tiếp theo dựa trên danh sách `slots` (HH:MM) trong config.
 pub fn next_available_slot(
@@ -68,7 +74,10 @@ pub fn parse_schedule_time(input: &str) -> Result<DateTime<Utc>> {
         return Ok(dt.with_timezone(&Utc));
     }
 
-    if let Ok(naive) = NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M") {
+    if let Ok(naive) = NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M")
+        .or_else(|_| NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%dT%H:%M"))
+        .or_else(|_| NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%dT%H:%M:%S"))
+    {
         let local_dt = Local
             .from_local_datetime(&naive)
             .earliest()
@@ -101,6 +110,8 @@ pub async fn ensure_downloaded(
     cfg: &AppConfig,
     db: &Database,
     job: &VideoJob,
+    progress: Option<&ProgressMap>,
+    cancel_map: Option<&CancelMap>,
 ) -> Result<PathBuf> {
     if let Some(ref existing) = job.local_path {
         let path = PathBuf::from(existing);
@@ -110,15 +121,42 @@ pub async fn ensure_downloaded(
     }
 
     db.mark_downloading(job.id)?;
+    if let Some(map) = progress {
+        map.lock().unwrap().insert(job.id, "Đang bắt đầu...".to_string());
+    }
+    let cancel_notify = cancel_map.map(|cm| {
+        let n = Arc::new(Notify::new());
+        cm.lock().unwrap().insert(job.id, Arc::clone(&n));
+        n
+    });
+
     info!("Đang tải video #{} ({})...", job.id, job.source_url);
     let cookie_args = cfg.yt_dlp_cookie_args();
-    match downloader::download_video(
+    let job_id = job.id;
+    let progress_clone = progress.cloned();
+    let res = downloader::download_video(
         &cfg.yt_dlp_path,
         &cookie_args,
         &job.source_url,
         &cfg.download_dir,
+        cfg.scheduler.concurrent_fragments,
+        move |p| {
+            if let Some(ref map) = progress_clone {
+                map.lock().unwrap().insert(job_id, p);
+            }
+        },
+        cancel_notify,
     )
-    .await {
+    .await;
+
+    if let Some(map) = progress {
+        map.lock().unwrap().remove(&job.id);
+    }
+    if let Some(cm) = cancel_map {
+        cm.lock().unwrap().remove(&job.id);
+    }
+
+    match res {
         Ok(path) => {
             let path_str = path.to_string_lossy().to_string();
             db.mark_ready(job.id, &path_str)?;
@@ -127,6 +165,10 @@ pub async fn ensure_downloaded(
         }
         Err(err) => {
             let msg = format!("{err:#}");
+            if msg.contains("CANCELLED") {
+                let _ = db.cancel_job(job.id);
+                anyhow::bail!("Đã hủy tải video #{}", job.id);
+            }
             let _ = db.mark_failed(job.id, &msg);
             Err(err)
         }
@@ -153,45 +195,151 @@ pub fn resolve_post_type(
     }
 }
 
-/// Tải (nếu cần) và upload ngay một job lên Facebook Fanpage.
+/// Tải (nếu cần) và upload ngay một job lên Facebook Fanpage (đăng ngay lập tức).
 pub async fn process_single_job(
     cfg: &AppConfig,
     db: &Database,
     fb: &FacebookClient,
     job: &VideoJob,
+    progress: Option<&ProgressMap>,
+    cancel_map: Option<&CancelMap>,
 ) -> Result<String> {
-    let local_path = ensure_downloaded(cfg, db, job).await?;
+    upload_job_with_schedule(cfg, db, fb, job, None, progress, cancel_map).await
+}
+
+/// Đẩy một job lên mục "Đã lên lịch" trực tiếp trên Facebook Fanpage.
+pub async fn schedule_on_fb_job(
+    cfg: &AppConfig,
+    db: &Database,
+    fb: &FacebookClient,
+    job: &VideoJob,
+    progress: Option<&ProgressMap>,
+    cancel_map: Option<&CancelMap>,
+) -> Result<String> {
+    let ts = job.scheduled_at.timestamp();
+    upload_job_with_schedule(cfg, db, fb, job, Some(ts), progress, cancel_map).await
+}
+
+async fn upload_job_with_schedule(
+    cfg: &AppConfig,
+    db: &Database,
+    fb: &FacebookClient,
+    job: &VideoJob,
+    scheduled_publish_time: Option<i64>,
+    progress: Option<&ProgressMap>,
+    cancel_map: Option<&CancelMap>,
+) -> Result<String> {
+    let local_path = ensure_downloaded(cfg, db, job, progress, cancel_map).await?;
 
     db.mark_uploading(job.id)?;
+    if let Some(map) = progress {
+        map.lock().unwrap().insert(job.id, "Đang kết nối Facebook...".to_string());
+    }
+    let cancel_notify = cancel_map.map(|cm| {
+        let n = Arc::new(Notify::new());
+        cm.lock().unwrap().insert(job.id, Arc::clone(&n));
+        n
+    });
+
     info!(
-        "Đang đăng {} #{} '{}' lên Facebook...",
+        "Đang {} {} #{} '{}' lên Facebook...",
+        if scheduled_publish_time.is_some() { "lên lịch" } else { "đăng" },
         job.post_type, job.id, job.title
     );
 
-    let upload_result = match job.post_type.as_str() {
-        "reel" => fb.upload_reel(&local_path, &job.caption).await,
-        "both" => {
-            let vid = fb.upload_video(&local_path, &job.title, &job.caption).await;
-            match vid {
-                Ok(v) => match fb.upload_reel(&local_path, &job.caption).await {
-                    Ok(r) => Ok(format!("video:{v},reel:{r}")),
-                    Err(e) => Err(anyhow::anyhow!(
-                        "Đã đăng Video ({v}) nhưng đăng Reel thất bại: {e:#}"
-                    )),
-                },
-                Err(e) => Err(e),
+    let job_id = job.id;
+    let progress_clone = progress.cloned();
+    let update_prog = move |p: String| {
+        if let Some(ref map) = progress_clone {
+            map.lock().unwrap().insert(job_id, p);
+        }
+    };
+
+    let upload_fut = async {
+        match job.post_type.as_str() {
+            "reel" => {
+                if let Some(map) = progress {
+                    map.lock().unwrap().insert(job_id, "Đang upload Facebook Reel...".to_string());
+                }
+                fb.upload_reel(&local_path, &job.caption, scheduled_publish_time).await
+            }
+            "both" => {
+                let vid = fb
+                    .upload_video(
+                        &local_path,
+                        &job.title,
+                        &job.caption,
+                        scheduled_publish_time,
+                        update_prog.clone(),
+                    )
+                    .await;
+                match vid {
+                    Ok(v) => {
+                        if let Some(map) = progress {
+                            map.lock().unwrap().insert(job_id, "Đã xong Video, đang upload Reel...".to_string());
+                        }
+                        match fb.upload_reel(&local_path, &job.caption, scheduled_publish_time).await {
+                            Ok(r) => Ok(format!("video:{v},reel:{r}")),
+                            Err(e) => Err(anyhow::anyhow!(
+                                "Đã đăng Video ({v}) nhưng đăng Reel thất bại: {e:#}"
+                            )),
+                        }
+                    }
+                    Err(e) => Err(e),
+                }
+            }
+            _ => {
+                fb.upload_video(
+                    &local_path,
+                    &job.title,
+                    &job.caption,
+                    scheduled_publish_time,
+                    update_prog,
+                )
+                .await
             }
         }
-        _ => fb.upload_video(&local_path, &job.title, &job.caption).await,
     };
+
+    let upload_result = if let Some(ref notify) = cancel_notify {
+        tokio::select! {
+            _ = notify.notified() => {
+                if let Some(map) = progress {
+                    map.lock().unwrap().remove(&job.id);
+                }
+                if let Some(cm) = cancel_map {
+                    cm.lock().unwrap().remove(&job.id);
+                }
+                anyhow::bail!("Upload job #{} đã bị ngắt theo yêu cầu", job.id);
+            }
+            res = upload_fut => res,
+        }
+    } else {
+        upload_fut.await
+    };
+
+    if let Some(map) = progress {
+        map.lock().unwrap().remove(&job.id);
+    }
+    if let Some(cm) = cancel_map {
+        cm.lock().unwrap().remove(&job.id);
+    }
 
     match upload_result {
         Ok(fb_video_id) => {
-            db.mark_published(job.id, &fb_video_id)?;
-            info!(
-                "Đăng thành công video #{}! Facebook Video ID: {}",
-                job.id, fb_video_id
-            );
+            if scheduled_publish_time.is_some() {
+                db.mark_scheduled_fb(job.id, &fb_video_id)?;
+                info!(
+                    "Đã lên lịch thẳng lên Facebook cho job #{}! ID: {}",
+                    job.id, fb_video_id
+                );
+            } else {
+                db.mark_published(job.id, &fb_video_id)?;
+                info!(
+                    "Đăng thành công video #{}! Facebook Video ID: {}",
+                    job.id, fb_video_id
+                );
+            }
             if cfg.scheduler.cleanup_after_upload {
                 if let Err(e) = tokio::fs::remove_file(&local_path).await {
                     warn!("Không thể xóa file local {}: {e}", local_path.display());
@@ -203,7 +351,12 @@ pub async fn process_single_job(
         }
         Err(err) => {
             let msg = format!("{err:#}");
-            let _ = db.mark_failed(job.id, &msg);
+            if msg.contains("code=Some(368)") || msg.contains("1390008") || msg.contains("spam") {
+                let path_str = local_path.to_string_lossy().to_string();
+                let _ = db.mark_ready(job.id, &path_str);
+            } else {
+                let _ = db.mark_failed(job.id, &msg);
+            }
             Err(err)
         }
     }
@@ -215,42 +368,121 @@ pub async fn run_scheduler_loop(
     db: Database,
     fb: FacebookClient,
 ) -> Result<()> {
-    run_scheduler_loop_arc(cfg, std::sync::Arc::new(db), fb).await
+    run_scheduler_loop_arc(cfg, Arc::new(db), Some(fb), None, None).await
 }
 
 /// Phiên bản dùng `Arc<Database>` để chạy nền chung với Web UI.
 pub async fn run_scheduler_loop_arc(
     cfg: AppConfig,
-    db: std::sync::Arc<Database>,
-    fb: FacebookClient,
+    db: Arc<Database>,
+    default_fb: Option<FacebookClient>,
+    progress: Option<ProgressMap>,
+    cancel_map: Option<CancelMap>,
 ) -> Result<()> {
-    let page = fb.check_auth().await?;
     info!(
-        "Scheduler đã khởi động cho Fanpage: {} (ID: {}). Chu kỳ kiểm tra: {}s",
-        page.name, page.id, cfg.scheduler.poll_interval_secs
+        "Scheduler đã khởi động (chu kỳ kiểm tra: {}s)",
+        cfg.scheduler.poll_interval_secs
     );
 
     let interval = std::time::Duration::from_secs(cfg.scheduler.poll_interval_secs.max(5));
+    let dl_semaphore = Arc::new(Semaphore::new(cfg.scheduler.max_concurrent_downloads.max(1)));
+    let mut cooldown_by_page: HashMap<String, DateTime<Utc>> = HashMap::new();
 
     loop {
         if cfg.scheduler.prefetch_downloads {
             match db.find_prefetch_jobs() {
                 Ok(prefetch_jobs) => {
                     for job in prefetch_jobs {
-                        if let Err(e) = ensure_downloaded(&cfg, &db, &job).await {
-                            error!("Lỗi tải trước video #{}: {e:#}", job.id);
-                        }
+                        let Ok(permit) = Arc::clone(&dl_semaphore).try_acquire_owned() else {
+                            break;
+                        };
+                        let bg_cfg = cfg.clone();
+                        let bg_db = Arc::clone(&db);
+                        let bg_progress = progress.clone();
+                        let bg_cancel = cancel_map.clone();
+                        tokio::spawn(async move {
+                            let _permit = permit;
+                            if let Err(e) = ensure_downloaded(
+                                &bg_cfg,
+                                &bg_db,
+                                &job,
+                                bg_progress.as_ref(),
+                                bg_cancel.as_ref(),
+                            )
+                            .await
+                            {
+                                error!("Lỗi tải trước video #{}: {e:#}", job.id);
+                            }
+                        });
                     }
                 }
                 Err(e) => error!("Lỗi truy vấn prefetch jobs: {e:#}"),
             }
         }
 
+        if cfg.scheduler.schedule_on_facebook {
+            let now = Utc::now();
+            match db.find_fb_schedulable_jobs(now + Duration::minutes(11), now + Duration::days(29)) {
+                Ok(sched_jobs) => {
+                    for job in sched_jobs {
+                        if cooldown_by_page
+                            .get(&job.page_id)
+                            .is_some_and(|until| Utc::now() < *until)
+                        {
+                            continue;
+                        }
+                        let Some(fb) = resolve_fb_for_job(&cfg, &db, &job, default_fb.as_ref()) else {
+                            continue;
+                        };
+                        match schedule_on_fb_job(&cfg, &db, &fb, &job, progress.as_ref(), cancel_map.as_ref()).await {
+                            Ok(_) => {
+                                tokio::select! {
+                                    _ = tokio::time::sleep(std::time::Duration::from_secs(60)) => {}
+                                    _ = tokio::signal::ctrl_c() => return Ok(()),
+                                }
+                            }
+                            Err(e) => {
+                                let msg = format!("{e:#}");
+                                error!("Lỗi lên lịch trên Facebook cho job #{}: {msg}", job.id);
+                                if msg.contains("code=Some(368)") || msg.contains("1390008") || msg.contains("spam") {
+                                    warn!("Page {} đang bị giới hạn tần suất (code 368). Tạm nghỉ 15 phút...", job.page_id);
+                                    cooldown_by_page.insert(job.page_id.clone(), Utc::now() + Duration::minutes(15));
+                                }
+                            }
+                        }
+                    }
+                }
+                Err(e) => error!("Lỗi truy vấn fb schedulable jobs: {e:#}"),
+            }
+        }
+
         match db.find_due_jobs(Utc::now()) {
             Ok(due_jobs) => {
                 for job in due_jobs {
-                    if let Err(e) = process_single_job(&cfg, &db, &fb, &job).await {
-                        error!("Lỗi đăng video #{}: {e:#}", job.id);
+                    if cooldown_by_page
+                        .get(&job.page_id)
+                        .is_some_and(|until| Utc::now() < *until)
+                    {
+                        continue;
+                    }
+                    let Some(fb) = resolve_fb_for_job(&cfg, &db, &job, default_fb.as_ref()) else {
+                        continue;
+                    };
+                    match process_single_job(&cfg, &db, &fb, &job, progress.as_ref(), cancel_map.as_ref()).await {
+                        Ok(_) => {
+                            tokio::select! {
+                                _ = tokio::time::sleep(std::time::Duration::from_secs(30)) => {}
+                                _ = tokio::signal::ctrl_c() => return Ok(()),
+                            }
+                        }
+                        Err(e) => {
+                            let msg = format!("{e:#}");
+                            error!("Lỗi đăng video #{}: {msg}", job.id);
+                            if msg.contains("code=Some(368)") || msg.contains("1390008") || msg.contains("spam") {
+                                warn!("Page {} đang bị giới hạn tần suất (code 368). Tạm nghỉ 15 phút...", job.page_id);
+                                cooldown_by_page.insert(job.page_id.clone(), Utc::now() + Duration::minutes(15));
+                            }
+                        }
                     }
                 }
             }
@@ -267,4 +499,24 @@ pub async fn run_scheduler_loop_arc(
     }
 
     Ok(())
+}
+
+fn resolve_fb_for_job(
+    cfg: &AppConfig,
+    db: &Database,
+    job: &VideoJob,
+    default_fb: Option<&FacebookClient>,
+) -> Option<FacebookClient> {
+    if !job.page_id.is_empty() {
+        if let Ok(Some(page)) = db.get_page(&job.page_id) {
+            return Some(FacebookClient::new(
+                FacebookCredentials {
+                    page_id: page.id,
+                    access_token: page.access_token,
+                },
+                cfg.facebook.clone(),
+            ));
+        }
+    }
+    default_fb.cloned()
 }

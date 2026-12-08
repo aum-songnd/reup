@@ -43,6 +43,15 @@ pub struct SchedulerConfig {
     pub prefetch_downloads: bool,
     #[serde(default)]
     pub cleanup_after_upload: bool,
+    /// Số luồng tải song song cho các mảnh của mỗi video (`yt-dlp -N`)
+    #[serde(default = "default_concurrent_fragments")]
+    pub concurrent_fragments: u32,
+    /// Số video được tải trước cùng lúc trong hàng đợi
+    #[serde(default = "default_max_concurrent_downloads")]
+    pub max_concurrent_downloads: usize,
+    /// Tự động đẩy bài hẹn giờ lên mục "Đã lên lịch" của Facebook ngay khi tải xong (nếu giờ hẹn từ +11 phút đến +29 ngày)
+    #[serde(default = "default_true")]
+    pub schedule_on_facebook: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -82,6 +91,9 @@ impl Default for SchedulerConfig {
             poll_interval_secs: default_poll_interval(),
             prefetch_downloads: true,
             cleanup_after_upload: false,
+            concurrent_fragments: default_concurrent_fragments(),
+            max_concurrent_downloads: default_max_concurrent_downloads(),
+            schedule_on_facebook: true,
         }
     }
 }
@@ -125,6 +137,14 @@ fn default_poll_interval() -> u64 {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_concurrent_fragments() -> u32 {
+    8
+}
+
+fn default_max_concurrent_downloads() -> usize {
+    3
 }
 
 impl AppConfig {

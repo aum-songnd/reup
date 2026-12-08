@@ -59,6 +59,18 @@ enum Commands {
         post_type: String,
     },
 
+    /// Quét nhiều video từ một Profile/Kênh/Playlist và tự xếp lịch hàng loạt
+    AddBatch {
+        /// URL Profile/Kênh/Playlist (TikTok, YouTube, Instagram...)
+        url: String,
+        /// Số lượng video tối đa cần lấy
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+        /// Loại bài đăng: auto, video, reel, hoặc both
+        #[arg(long, default_value = "auto")]
+        post_type: String,
+    },
+
     /// Liệt kê các video trong hàng đợi và lịch sử đăng
     List {
         /// Lọc theo trạng thái (pending, downloading, ready, uploading, published, failed, cancelled)
@@ -166,15 +178,18 @@ async fn main() -> Result<()> {
                 meta.duration_secs,
             );
 
+            let creds = FacebookCredentials::from_env()?;
+            let default_page_id = creds.page_id;
             let scheduled_at = match at {
                 Some(ref time_str) => scheduler::parse_schedule_time(time_str)?,
                 None => {
-                    let taken = db.find_taken_slots()?;
+                    let taken = db.find_taken_slots(&default_page_id)?;
                     scheduler::next_available_slot(&cfg.scheduler.slots, &taken, Utc::now())?
                 }
             };
 
             let id = db.insert_job(&NewJob {
+                page_id: default_page_id,
                 source_url: url,
                 platform: meta.platform.clone(),
                 post_type: resolved_type.clone(),
@@ -190,6 +205,64 @@ async fn main() -> Result<()> {
             println!("  Tiêu đề  : {}", final_title);
             println!("  Thời lượng: {}", analyzer::format_duration(meta.duration_secs));
             println!("  Lịch đăng: {}", local_sched.format("%Y-%m-%d %H:%M:%S %:z"));
+        }
+
+        Commands::AddBatch {
+            url,
+            limit,
+            post_type,
+        } => {
+            let db = Database::open(&cfg.db_path)?;
+            println!("Đang quét tối đa {limit} video từ: {url} ...");
+            let cookie_args = cfg.yt_dlp_cookie_args();
+            let entries =
+                analyzer::analyze_profile(&cfg.yt_dlp_path, &cookie_args, &url, limit).await?;
+            let creds = FacebookCredentials::from_env()?;
+            let default_page_id = creds.page_id;
+            let mut taken = db.find_taken_slots(&default_page_id)?;
+            let mut count = 0usize;
+
+            for entry in entries {
+                let sched =
+                    scheduler::next_available_slot(&cfg.scheduler.slots, &taken, Utc::now())?;
+                taken.push(sched);
+
+                let plat_lower = entry.platform.to_lowercase();
+                let url_lower = entry.url.to_lowercase();
+                let likely_vertical = plat_lower.contains("tiktok")
+                    || plat_lower.contains("instagram")
+                    || url_lower.contains("/shorts/")
+                    || url_lower.contains("/reel");
+                let resolved_type = scheduler::resolve_post_type(
+                    Some(&post_type),
+                    likely_vertical,
+                    entry.duration_secs,
+                );
+                let caption = cfg.format_caption(
+                    &entry.title,
+                    &entry.uploader,
+                    &entry.platform,
+                    &entry.url,
+                );
+                let id = db.insert_job(&NewJob {
+                    page_id: default_page_id.clone(),
+                    source_url: entry.url,
+                    platform: entry.platform,
+                    post_type: resolved_type.clone(),
+                    title: entry.title.clone(),
+                    caption,
+                    duration_secs: entry.duration_secs,
+                    scheduled_at: sched,
+                })?;
+                let local_sched = sched.with_timezone(&Local);
+                println!(
+                    "  + Job #{id} ({resolved_type}) | {} | {}",
+                    local_sched.format("%Y-%m-%d %H:%M"),
+                    entry.title
+                );
+                count += 1;
+            }
+            println!("Đã thêm tổng cộng {count} video vào hàng đợi!");
         }
 
         Commands::List { status } => {
@@ -243,7 +316,7 @@ async fn main() -> Result<()> {
             let job = db
                 .get_job(id)?
                 .with_context(|| format!("Không tìm thấy job #{id}"))?;
-            let fb_id = scheduler::process_single_job(&cfg, &db, &fb, &job).await?;
+            let fb_id = scheduler::process_single_job(&cfg, &db, &fb, &job, None, None).await?;
             println!("Đã đăng thành công job #{id}! Facebook Video ID: {fb_id}");
         }
 
