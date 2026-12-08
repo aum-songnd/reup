@@ -22,6 +22,7 @@ pub struct AppState {
     pub fb: Option<FacebookClient>,
     pub progress: ProgressMap,
     pub cancel_map: CancelMap,
+    pub imported_batches: Arc<Mutex<HashMap<String, Vec<ProfileVideoDto>>>>,
 }
 
 struct ApiError(anyhow::Error);
@@ -113,6 +114,29 @@ struct AddPageRequest {
     access_token: String,
     #[serde(default)]
     is_default: bool,
+}
+
+#[derive(Deserialize)]
+struct ImportedLinkInput {
+    url: String,
+    title: Option<String>,
+    thumbnail: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ImportLinksRequest {
+    #[serde(default)]
+    urls: Vec<String>,
+    #[serde(default)]
+    items: Vec<ImportedLinkInput>,
+    page_id: Option<String>,
+}
+
+#[derive(Serialize)]
+struct ImportLinksResponse {
+    import_id: String,
+    count: usize,
+    skipped_duplicates: usize,
 }
 
 #[derive(Deserialize)]
@@ -210,12 +234,14 @@ pub async fn serve(cfg: AppConfig, port: u16) -> Result<()> {
         });
     }
 
+    let imported_batches = Arc::new(Mutex::new(HashMap::new()));
     let state = Arc::new(AppState {
         cfg,
         db,
         fb,
         progress,
         cancel_map,
+        imported_batches,
     });
 
     let app = Router::new()
@@ -226,6 +252,8 @@ pub async fn serve(cfg: AppConfig, port: u16) -> Result<()> {
         .route("/api/pages/:id/delete", post(delete_page_handler))
         .route("/api/analyze", post(analyze_handler))
         .route("/api/analyze-profile", post(analyze_profile_handler))
+        .route("/api/import-links", post(create_import_links_handler))
+        .route("/api/import-links/:id", get(get_import_links_handler))
         .route("/api/thumb", get(thumb_handler))
         .route("/api/jobs", get(list_jobs_handler).post(create_job_handler))
         .route("/api/jobs/batch", post(create_batch_handler))
@@ -585,6 +613,112 @@ async fn analyze_profile_handler(
         .collect();
 
     Ok(Json(dtos))
+}
+
+async fn create_import_links_handler(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<ImportLinksRequest>,
+) -> Result<Json<ImportLinksResponse>, ApiError> {
+    let target_page_id = resolve_target_page_id(&state, req.page_id.as_deref()).unwrap_or_default();
+    let mut items = Vec::new();
+    let mut skipped_duplicates = 0usize;
+
+    let raw_inputs: Vec<ImportedLinkInput> = if !req.items.is_empty() {
+        req.items
+    } else {
+        req.urls
+            .into_iter()
+            .map(|u| ImportedLinkInput {
+                url: u,
+                title: None,
+                thumbnail: None,
+            })
+            .collect()
+    };
+
+    for (idx, entry) in raw_inputs.into_iter().enumerate() {
+        let u = entry.url.trim().to_string();
+        if !u.starts_with("http") {
+            continue;
+        }
+        if !target_page_id.is_empty()
+            && state
+                .db
+                .find_duplicate_for_page(&target_page_id, &u)
+                .ok()
+                .flatten()
+                .is_some()
+        {
+            skipped_duplicates += 1;
+            continue;
+        }
+        let platform = if u.contains("facebook.com") {
+            "Facebook"
+        } else if u.contains("instagram.com") {
+            "Instagram"
+        } else if u.contains("tiktok.com") {
+            "TikTok"
+        } else if u.contains("youtube.com") || u.contains("youtu.be") {
+            "Youtube"
+        } else {
+            "Video"
+        }
+        .to_string();
+
+        let short_id = u
+            .split('/')
+            .filter(|s| !s.is_empty())
+            .last()
+            .unwrap_or("video")
+            .to_string();
+        let title = entry
+            .title
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| format!("{platform} #{idx_plus} ({short_id})", idx_plus = idx + 1));
+        let caption = state.cfg.format_caption(&title, "Page", &platform, &u);
+
+        items.push(ProfileVideoDto {
+            id: short_id,
+            title,
+            url: u,
+            duration_secs: Some(30.0),
+            duration_text: "N/A".to_string(),
+            view_count: None,
+            like_count: None,
+            uploader: "Facebook/Web".to_string(),
+            platform,
+            thumbnail: entry.thumbnail,
+            suggested_caption: caption,
+            already_exists: false,
+        });
+    }
+
+    let import_id = format!("{}", Utc::now().timestamp_millis());
+    let count = items.len();
+    state
+        .imported_batches
+        .lock()
+        .unwrap()
+        .insert(import_id.clone(), items);
+
+    Ok(Json(ImportLinksResponse {
+        import_id,
+        count,
+        skipped_duplicates,
+    }))
+}
+
+async fn get_import_links_handler(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<ProfileVideoDto>>, ApiError> {
+    let items = state
+        .imported_batches
+        .lock()
+        .unwrap()
+        .remove(&id)
+        .ok_or_else(|| anyhow::anyhow!("Danh sách import không tồn tại hoặc đã được mở"))?;
+    Ok(Json(items))
 }
 
 async fn create_batch_handler(

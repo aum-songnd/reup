@@ -3,7 +3,7 @@
   "name": "FB Reup Studio",
   "version": "0.1.0",
   "description": "Phân tích và lên lịch reup video TikTok, Instagram, YouTube lên Facebook Fanpage chỉ với 1 click.",
-  "permissions": ["activeTab"],
+  "permissions": ["activeTab", "scripting"],
   "host_permissions": ["http://127.0.0.1:3000/*"],
   "action": {
     "default_popup": "popup.html",

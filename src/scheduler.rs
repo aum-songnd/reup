@@ -264,16 +264,33 @@ async fn upload_job_with_schedule(
                 fb.upload_reel(&local_path, &job.caption, scheduled_publish_time).await
             }
             "both" => {
-                let vid = fb
-                    .upload_video(
-                        &local_path,
-                        &job.title,
-                        &job.caption,
-                        scheduled_publish_time,
-                        update_prog.clone(),
-                    )
-                    .await;
-                match vid {
+                let existing_vid = job
+                    .fb_video_id
+                    .as_deref()
+                    .and_then(|s| s.strip_prefix("video:"))
+                    .and_then(|s| s.split(',').next())
+                    .map(str::to_string);
+
+                let vid_res = if let Some(v) = existing_vid {
+                    info!("Job #{} đã có Video ({v}) từ trước, bỏ qua upload Video và tiếp tục upload Reel...", job.id);
+                    Ok(v)
+                } else {
+                    let res = fb
+                        .upload_video(
+                            &local_path,
+                            &job.title,
+                            &job.caption,
+                            scheduled_publish_time,
+                            update_prog.clone(),
+                        )
+                        .await;
+                    if let Ok(ref v) = res {
+                        let _ = db.save_partial_fb_id(job.id, &format!("video:{v}"));
+                    }
+                    res
+                };
+
+                match vid_res {
                     Ok(v) => {
                         if let Some(map) = progress {
                             map.lock().unwrap().insert(job_id, "Đã xong Video, đang upload Reel...".to_string());

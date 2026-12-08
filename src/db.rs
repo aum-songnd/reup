@@ -415,6 +415,17 @@ impl Database {
         self.update_status(id, JobStatus::Uploading, None, None, None)
     }
 
+    /// Lưu tạm ID video đã upload xong (ví dụ `video:123` trong chế độ `both`) để không upload trùng nếu bị ngắt giữa chừng.
+    pub fn save_partial_fb_id(&self, id: i64, partial_id: &str) -> Result<()> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE jobs SET fb_video_id = ?1, updated_at = ?2 WHERE id = ?3",
+            params![partial_id, now, id],
+        )?;
+        Ok(())
+    }
+
     pub fn mark_published(&self, id: i64, fb_video_id: &str) -> Result<()> {
         let now = Utc::now().to_rfc3339();
         let conn = self.conn.lock().unwrap();
@@ -752,6 +763,33 @@ pub fn normalize_video_key(url: &str) -> String {
         let id: String = after.chars().take_while(|c| *c != '?' && *c != '/' && *c != '#').collect();
         if !id.is_empty() {
             return format!("tt:{id}");
+        }
+    }
+    if trimmed.contains("facebook.com") {
+        if let Some(pos) = trimmed.find("/reel/") {
+            let after = &trimmed[pos + 6..];
+            let id: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if !id.is_empty() {
+                return format!("fb:{id}");
+            }
+        }
+        if let Some(pos) = trimmed.find("v=") {
+            let after = &trimmed[pos + 2..];
+            let id: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if !id.is_empty() {
+                return format!("fb:{id}");
+            }
+        }
+    }
+    if trimmed.contains("instagram.com") {
+        for marker in ["/reel/", "/reels/", "/p/"] {
+            if let Some(pos) = trimmed.find(marker) {
+                let after = &trimmed[pos + marker.len()..];
+                let id: String = after.chars().take_while(|c| *c != '?' && *c != '/' && *c != '#').collect();
+                if !id.is_empty() {
+                    return format!("ig:{id}");
+                }
+            }
         }
     }
     trimmed.split('?').next().unwrap_or(trimmed).trim_end_matches('/').to_lowercase()

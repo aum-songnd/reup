@@ -1400,7 +1400,25 @@
         .replace(/"/g, "&quot;");
     }
 
-    loadStatus().then(loadPages);
+    async function checkImportedBatch() {
+      const importId = new URLSearchParams(window.location.search).get("import");
+      if (!importId) return;
+      try {
+        const res = await fetch(`/api/import-links/${encodeURIComponent(importId)}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        switchComposerMode("profile");
+        profileVideos = data.map(v => ({ ...v, selected: true, custom_at: "" }));
+        renderProfileList();
+        document.getElementById("profileResultsWrap").style.display = "block";
+        showToast(`Đã nhận ${profileVideos.length} video từ Chrome Extension! Hãy chọn giờ và bấm Thêm vào lịch.`);
+        window.history.replaceState({}, "", "/");
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    loadStatus().then(loadPages).then(checkImportedBatch);
     loadJobs();
     setInterval(loadJobs, 1500);
   </script>

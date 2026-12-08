@@ -4,6 +4,7 @@ const statusText = document.getElementById("statusText");
 const urlInput = document.getElementById("urlInput");
 const analyzeBtn = document.getElementById("analyzeBtn");
 const quickNowBtn = document.getElementById("quickNowBtn");
+const scanTabBtn = document.getElementById("scanTabBtn");
 const metaBox = document.getElementById("metaBox");
 const previewBox = document.getElementById("previewBox");
 const titleInput = document.getElementById("titleInput");
@@ -149,6 +150,92 @@ addBtn.addEventListener("click", async () => {
     showMsg(e.message, true);
   } finally {
     addBtn.disabled = false;
+  }
+});
+
+scanTabBtn.addEventListener("click", async () => {
+  clearMsg();
+  scanTabBtn.disabled = true;
+  scanTabBtn.textContent = "Đang quét trên trang...";
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab || !tab.id) throw new Error("Không tìm thấy tab đang mở.");
+
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: async () => {
+        // Tự động cuộn xuống vài lần để nạp hết video/reels đang có trên trang
+        let lastHeight = 0;
+        for (let i = 0; i < 6; i++) {
+          const h = document.body.scrollHeight;
+          if (i > 0 && h === lastHeight) break;
+          lastHeight = h;
+          window.scrollTo(0, h);
+          await new Promise((r) => setTimeout(r, 800));
+        }
+        window.scrollTo(0, 0);
+
+        const map = new Map();
+        const root = document.querySelector('[role="main"]') || document;
+        root.querySelectorAll("a[href]").forEach((a) => {
+          const href = a.href || "";
+          let clean = null;
+
+          const fbReel = href.match(/https?:\/\/(?:www\.|m\.)?facebook\.com\/reel\/(\d+)/);
+          const fbVideo = href.match(/https?:\/\/(?:www\.|m\.)?facebook\.com\/[^/]+\/videos\/(\d+)/);
+          const fbWatch = href.match(/https?:\/\/(?:www\.|m\.)?facebook\.com\/watch\/?\?v=(\d+)/);
+          const igReel = href.match(/https?:\/\/(?:www\.)?instagram\.com\/(?:reel|reels|p)\/([A-Za-z0-9_-]+)/);
+          const ttVideo = href.match(/https?:\/\/(?:www\.)?tiktok\.com\/@[^/]+\/video\/(\d+)/);
+          const ytShort = href.match(/https?:\/\/(?:www\.)?youtube\.com\/shorts\/([A-Za-z0-9_-]+)/);
+          const ytWatch = href.match(/https?:\/\/(?:www\.)?youtube\.com\/watch\?v=([A-Za-z0-9_-]+)/);
+
+          if (fbReel) clean = `https://www.facebook.com/reel/${fbReel[1]}`;
+          else if (fbVideo) clean = `https://www.facebook.com/watch/?v=${fbVideo[1]}`;
+          else if (fbWatch) clean = `https://www.facebook.com/watch/?v=${fbWatch[1]}`;
+          else if (igReel) clean = `https://www.instagram.com/reel/${igReel[1]}/`;
+          else if (ttVideo) clean = `https://www.tiktok.com/@user/video/${ttVideo[1]}`;
+          else if (ytShort) clean = `https://www.youtube.com/shorts/${ytShort[1]}`;
+          else if (ytWatch) clean = `https://www.youtube.com/watch?v=${ytWatch[1]}`;
+
+          if (!clean || map.has(clean)) return;
+
+          const img = a.querySelector("img") || a.closest("div")?.querySelector("img");
+          const thumb = img && img.src && img.src.startsWith("http") ? img.src : null;
+          const label = (a.getAttribute("aria-label") || a.innerText || "").trim().replace(/\s+/g, " ");
+          map.set(clean, {
+            url: clean,
+            title: label.slice(0, 120) || null,
+            thumbnail: thumb
+          });
+        });
+        return Array.from(map.values());
+      }
+    });
+
+    const found = (results && results[0] && results[0].result) || [];
+    if (!found.length) {
+      throw new Error("Không tìm thấy link Reel/Video nào trên trang. Hãy cuộn trang xuống để tải thêm rồi thử lại.");
+    }
+
+    const res = await fetch(`${API_BASE}/api/import-links`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ items: found })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Không thể chuyển sang Dashboard");
+
+    if (data.count === 0) {
+      throw new Error(`Tìm thấy ${found.length} link nhưng tất cả đều đã đăng/có trên Page rồi!`);
+    }
+
+    chrome.tabs.create({ url: `${API_BASE}/?import=${encodeURIComponent(data.import_id)}` });
+    window.close();
+  } catch (e) {
+    showMsg(e.message, true);
+  } finally {
+    scanTabBtn.disabled = false;
+    scanTabBtn.textContent = "Quét tất cả Reels/Video đang mở trên tab này";
   }
 });
 

@@ -191,6 +191,11 @@ pub async fn analyze_profile(
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
+        if stderr.contains("Unsupported URL") && url.contains("facebook.com") {
+            anyhow::bail!(
+                "yt-dlp chưa hỗ trợ quét trực tiếp tab Reels/Profile của Facebook. Bạn hãy mở trang Facebook Reels đó trên Chrome, bấm icon Extension 'FB Reup Studio' → bấm 'Quét tất cả Reels/Video đang mở trên tab này' để lấy toàn bộ link nhé!"
+            );
+        }
         anyhow::bail!("yt-dlp quét profile thất bại: {}", stderr.trim());
     }
 
