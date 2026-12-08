@@ -133,6 +133,26 @@ pub async fn ensure_downloaded(
     }
 }
 
+/// Xác định loại bài đăng ('reel', 'video', hoặc 'both') dựa trên lựa chọn hoặc metadata video.
+pub fn resolve_post_type(
+    requested: Option<&str>,
+    is_vertical: bool,
+    duration_secs: Option<f64>,
+) -> String {
+    match requested.map(str::trim) {
+        Some("reel") => "reel".to_string(),
+        Some("video") => "video".to_string(),
+        Some("both") => "both".to_string(),
+        _ => {
+            if is_vertical && duration_secs.unwrap_or(0.0) <= 90.0 {
+                "reel".to_string()
+            } else {
+                "video".to_string()
+            }
+        }
+    }
+}
+
 /// Tải (nếu cần) và upload ngay một job lên Facebook Fanpage.
 pub async fn process_single_job(
     cfg: &AppConfig,
@@ -143,9 +163,29 @@ pub async fn process_single_job(
     let local_path = ensure_downloaded(cfg, db, job).await?;
 
     db.mark_uploading(job.id)?;
-    info!("Đang đăng video #{} '{}' lên Facebook...", job.id, job.title);
+    info!(
+        "Đang đăng {} #{} '{}' lên Facebook...",
+        job.post_type, job.id, job.title
+    );
 
-    match fb.upload_video(&local_path, &job.title, &job.caption).await {
+    let upload_result = match job.post_type.as_str() {
+        "reel" => fb.upload_reel(&local_path, &job.caption).await,
+        "both" => {
+            let vid = fb.upload_video(&local_path, &job.title, &job.caption).await;
+            match vid {
+                Ok(v) => match fb.upload_reel(&local_path, &job.caption).await {
+                    Ok(r) => Ok(format!("video:{v},reel:{r}")),
+                    Err(e) => Err(anyhow::anyhow!(
+                        "Đã đăng Video ({v}) nhưng đăng Reel thất bại: {e:#}"
+                    )),
+                },
+                Err(e) => Err(e),
+            }
+        }
+        _ => fb.upload_video(&local_path, &job.title, &job.caption).await,
+    };
+
+    match upload_result {
         Ok(fb_video_id) => {
             db.mark_published(job.id, &fb_video_id)?;
             info!(

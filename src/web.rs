@@ -59,6 +59,7 @@ struct AnalyzeResponse {
     resolution_text: String,
     size_text: String,
     suggested_caption: String,
+    recommended_post_type: String,
 }
 
 #[derive(Deserialize)]
@@ -67,11 +68,13 @@ struct CreateJobRequest {
     title: Option<String>,
     caption: Option<String>,
     at: Option<String>,
+    post_type: Option<String>,
 }
 
 #[derive(Serialize)]
 struct CreateJobResponse {
     id: i64,
+    post_type: String,
     scheduled_local: String,
 }
 
@@ -80,6 +83,7 @@ struct JobDto {
     id: i64,
     source_url: String,
     platform: String,
+    post_type: String,
     title: String,
     caption: String,
     status: String,
@@ -208,6 +212,8 @@ async fn analyze_handler(
         &meta.platform,
         &meta.webpage_url,
     );
+    let recommended_post_type =
+        scheduler::resolve_post_type(None, meta.is_vertical, meta.duration_secs);
 
     Ok(Json(AnalyzeResponse {
         id: meta.id,
@@ -218,6 +224,7 @@ async fn analyze_handler(
         resolution_text,
         size_text,
         suggested_caption,
+        recommended_post_type,
     }))
 }
 
@@ -232,6 +239,7 @@ async fn list_jobs_handler(
             id: j.id,
             source_url: j.source_url,
             platform: j.platform,
+            post_type: j.post_type,
             title: j.title,
             caption: j.caption,
             status: j.status.as_str().to_string(),
@@ -271,6 +279,12 @@ async fn create_job_handler(
         )
     });
 
+    let resolved_type = scheduler::resolve_post_type(
+        req.post_type.as_deref(),
+        meta.is_vertical,
+        meta.duration_secs,
+    );
+
     let is_now = req
         .at
         .as_deref()
@@ -287,6 +301,7 @@ async fn create_job_handler(
     let id = state.db.insert_job(&NewJob {
         source_url: url,
         platform: meta.platform,
+        post_type: resolved_type.clone(),
         title: final_title,
         caption: final_caption,
         duration_secs: meta.duration_secs,
@@ -315,6 +330,7 @@ async fn create_job_handler(
 
     Ok(Json(CreateJobResponse {
         id,
+        post_type: resolved_type,
         scheduled_local,
     }))
 }

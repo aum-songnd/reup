@@ -8,6 +8,7 @@ const metaBox = document.getElementById("metaBox");
 const previewBox = document.getElementById("previewBox");
 const titleInput = document.getElementById("titleInput");
 const captionInput = document.getElementById("captionInput");
+const postType = document.getElementById("postType");
 const schedMode = document.getElementById("schedMode");
 const customWrap = document.getElementById("customWrap");
 const customInput = document.getElementById("customInput");
@@ -80,6 +81,7 @@ analyzeBtn.addEventListener("click", async () => {
     metaBox.classList.add("active");
     titleInput.value = data.title;
     captionInput.value = data.suggested_caption;
+    postType.value = data.recommended_post_type || "auto";
     previewBox.classList.add("active");
   } catch (e) {
     showMsg(e.message, true);
@@ -118,6 +120,7 @@ addBtn.addEventListener("click", async () => {
   const url = urlInput.value.trim();
   const title = titleInput.value.trim();
   const caption = captionInput.value;
+  const post_type = postType.value;
   let at = null;
   if (schedMode.value === "now") at = "now";
   if (schedMode.value === "custom") {
@@ -131,7 +134,7 @@ addBtn.addEventListener("click", async () => {
     const res = await fetch(`${API_BASE}/api/jobs`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url, title, caption, at })
+      body: JSON.stringify({ url, title, caption, at, post_type })
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Không thể thêm job");

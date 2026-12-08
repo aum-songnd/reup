@@ -54,6 +54,9 @@ enum Commands {
         /// Giờ đăng cụ thể ('now', 'HH:MM', 'YYYY-MM-DD HH:MM', hoặc RFC3339). Mặc định tự chọn slot trống tiếp theo.
         #[arg(long)]
         at: Option<String>,
+        /// Loại bài đăng: auto (dọc <=90s -> reel), video, reel, hoặc both (cả hai)
+        #[arg(long, default_value = "auto")]
+        post_type: String,
     },
 
     /// Liệt kê các video trong hàng đợi và lịch sử đăng
@@ -146,6 +149,7 @@ async fn main() -> Result<()> {
             title,
             caption,
             at,
+            post_type,
         } => {
             let db = Database::open(&cfg.db_path)?;
             println!("Đang phân tích link: {url} ...");
@@ -156,6 +160,11 @@ async fn main() -> Result<()> {
             let final_caption = caption.unwrap_or_else(|| {
                 cfg.format_caption(&final_title, &meta.uploader, &meta.platform, &meta.webpage_url)
             });
+            let resolved_type = scheduler::resolve_post_type(
+                Some(&post_type),
+                meta.is_vertical,
+                meta.duration_secs,
+            );
 
             let scheduled_at = match at {
                 Some(ref time_str) => scheduler::parse_schedule_time(time_str)?,
@@ -168,6 +177,7 @@ async fn main() -> Result<()> {
             let id = db.insert_job(&NewJob {
                 source_url: url,
                 platform: meta.platform.clone(),
+                post_type: resolved_type.clone(),
                 title: final_title.clone(),
                 caption: final_caption,
                 duration_secs: meta.duration_secs,
@@ -175,7 +185,7 @@ async fn main() -> Result<()> {
             })?;
 
             let local_sched = scheduled_at.with_timezone(&Local);
-            println!("Đã thêm job #{id} vào hàng đợi!");
+            println!("Đã thêm job #{id} ({resolved_type}) vào hàng đợi!");
             println!("  Nền tảng : {}", meta.platform);
             println!("  Tiêu đề  : {}", final_title);
             println!("  Thời lượng: {}", analyzer::format_duration(meta.duration_secs));

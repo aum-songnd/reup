@@ -47,6 +47,7 @@ pub struct VideoJob {
     pub id: i64,
     pub source_url: String,
     pub platform: String,
+    pub post_type: String,
     pub title: String,
     pub caption: String,
     pub duration_secs: Option<f64>,
@@ -63,6 +64,7 @@ pub struct VideoJob {
 pub struct NewJob {
     pub source_url: String,
     pub platform: String,
+    pub post_type: String,
     pub title: String,
     pub caption: String,
     pub duration_secs: Option<f64>,
@@ -92,6 +94,7 @@ impl Database {
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 source_url TEXT NOT NULL,
                 platform TEXT NOT NULL,
+                post_type TEXT NOT NULL DEFAULT 'video',
                 title TEXT NOT NULL,
                 caption TEXT NOT NULL,
                 duration_secs REAL,
@@ -108,6 +111,12 @@ impl Database {
         )
         .context("Không thể khởi tạo schema SQLite")?;
 
+        // Migration cho DB cũ chưa có cột post_type
+        let _ = conn.execute(
+            "ALTER TABLE jobs ADD COLUMN post_type TEXT NOT NULL DEFAULT 'video'",
+            [],
+        );
+
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -118,13 +127,14 @@ impl Database {
         let conn = self.conn.lock().unwrap();
         conn.execute(
             "INSERT INTO jobs (
-                source_url, platform, title, caption, duration_secs,
+                source_url, platform, post_type, title, caption, duration_secs,
                 local_path, status, scheduled_at, fb_video_id, error_message,
                 created_at, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, ?7, NULL, NULL, ?8, ?8)",
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, ?7, ?8, NULL, NULL, ?9, ?9)",
             params![
                 job.source_url,
                 job.platform,
+                job.post_type,
                 job.title,
                 job.caption,
                 job.duration_secs,
@@ -139,7 +149,7 @@ impl Database {
     pub fn get_job(&self, id: i64) -> Result<Option<VideoJob>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, source_url, platform, title, caption, duration_secs,
+            "SELECT id, source_url, platform, post_type, title, caption, duration_secs,
                     local_path, status, scheduled_at, fb_video_id, error_message,
                     created_at, updated_at
              FROM jobs WHERE id = ?1",
@@ -153,7 +163,7 @@ impl Database {
         let mut jobs = Vec::new();
         if let Some(status) = status_filter {
             let mut stmt = conn.prepare(
-                "SELECT id, source_url, platform, title, caption, duration_secs,
+                "SELECT id, source_url, platform, post_type, title, caption, duration_secs,
                         local_path, status, scheduled_at, fb_video_id, error_message,
                         created_at, updated_at
                  FROM jobs WHERE status = ?1 ORDER BY scheduled_at ASC, id ASC",
@@ -164,7 +174,7 @@ impl Database {
             }
         } else {
             let mut stmt = conn.prepare(
-                "SELECT id, source_url, platform, title, caption, duration_secs,
+                "SELECT id, source_url, platform, post_type, title, caption, duration_secs,
                         local_path, status, scheduled_at, fb_video_id, error_message,
                         created_at, updated_at
                  FROM jobs ORDER BY scheduled_at ASC, id ASC",
@@ -199,7 +209,7 @@ impl Database {
     pub fn find_prefetch_jobs(&self) -> Result<Vec<VideoJob>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, source_url, platform, title, caption, duration_secs,
+            "SELECT id, source_url, platform, post_type, title, caption, duration_secs,
                     local_path, status, scheduled_at, fb_video_id, error_message,
                     created_at, updated_at
              FROM jobs
@@ -217,7 +227,7 @@ impl Database {
     pub fn find_due_jobs(&self, now: DateTime<Utc>) -> Result<Vec<VideoJob>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, source_url, platform, title, caption, duration_secs,
+            "SELECT id, source_url, platform, post_type, title, caption, duration_secs,
                     local_path, status, scheduled_at, fb_video_id, error_message,
                     created_at, updated_at
              FROM jobs
@@ -322,19 +332,19 @@ impl Database {
 }
 
 fn row_to_job(row: &rusqlite::Row<'_>) -> rusqlite::Result<VideoJob> {
-    let status_str: String = row.get(7)?;
-    let scheduled_str: String = row.get(8)?;
-    let created_str: String = row.get(11)?;
-    let updated_str: String = row.get(12)?;
+    let status_str: String = row.get(8)?;
+    let scheduled_str: String = row.get(9)?;
+    let created_str: String = row.get(12)?;
+    let updated_str: String = row.get(13)?;
 
     let status = JobStatus::from_str(&status_str).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(7, rusqlite::types::Type::Text, e.into())
+        rusqlite::Error::FromSqlConversionFailure(8, rusqlite::types::Type::Text, e.into())
     })?;
 
     let scheduled_at = DateTime::parse_from_rfc3339(&scheduled_str)
         .map(|dt| dt.with_timezone(&Utc))
         .map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(8, rusqlite::types::Type::Text, Box::new(e))
+            rusqlite::Error::FromSqlConversionFailure(9, rusqlite::types::Type::Text, Box::new(e))
         })?;
 
     let created_at = DateTime::parse_from_rfc3339(&created_str)
@@ -349,14 +359,15 @@ fn row_to_job(row: &rusqlite::Row<'_>) -> rusqlite::Result<VideoJob> {
         id: row.get(0)?,
         source_url: row.get(1)?,
         platform: row.get(2)?,
-        title: row.get(3)?,
-        caption: row.get(4)?,
-        duration_secs: row.get(5)?,
-        local_path: row.get(6)?,
+        post_type: row.get(3)?,
+        title: row.get(4)?,
+        caption: row.get(5)?,
+        duration_secs: row.get(6)?,
+        local_path: row.get(7)?,
         status,
         scheduled_at,
-        fb_video_id: row.get(9)?,
-        error_message: row.get(10)?,
+        fb_video_id: row.get(10)?,
+        error_message: row.get(11)?,
         created_at,
         updated_at,
     })

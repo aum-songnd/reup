@@ -274,6 +274,15 @@
 
         <div class="sched-row">
           <div class="sched-field">
+            <label for="postType">Loại bài đăng</label>
+            <select id="postType">
+              <option value="auto">Tự động (Dọc & ≤90s → Reel)</option>
+              <option value="both">Cả hai (Video thường + Reels)</option>
+              <option value="reel">Chỉ Facebook Reels</option>
+              <option value="video">Chỉ Video thường</option>
+            </select>
+          </div>
+          <div class="sched-field">
             <label for="schedMode">Thời điểm đăng</label>
             <select id="schedMode" onchange="toggleCustomTime()">
               <option value="auto">Tự xếp khung giờ trống tiếp theo</option>
@@ -385,6 +394,7 @@
         `;
         document.getElementById("titleInput").value = data.title;
         document.getElementById("captionInput").value = data.suggested_caption;
+        document.getElementById("postType").value = data.recommended_post_type || "auto";
         document.getElementById("previewBox").classList.add("active");
         showToast("Phân tích link thành công!");
       } catch (e) {
@@ -399,6 +409,7 @@
       const url = document.getElementById("urlInput").value.trim();
       const title = document.getElementById("titleInput").value.trim();
       const caption = document.getElementById("captionInput").value;
+      const post_type = document.getElementById("postType").value;
       const mode = document.getElementById("schedMode").value;
       let at = null;
       if (mode === "now") at = "now";
@@ -416,7 +427,7 @@
         const res = await fetch("/api/jobs", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ url, title, caption, at })
+          body: JSON.stringify({ url, title, caption, at, post_type })
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Không thể thêm job");
@@ -442,9 +453,27 @@
           return;
         }
         tbody.innerHTML = jobs.map(j => {
-          const fbLink = j.fb_video_id && currentPageId
-            ? `<div class="subtext">FB Video: <a href="https://www.facebook.com/${currentPageId}/videos/${j.fb_video_id}/" target="_blank">${j.fb_video_id} ↗</a></div>`
-            : (j.fb_video_id ? `<div class="subtext">FB Video ID: ${escapeHtml(j.fb_video_id)}</div>` : "");
+          let fbLink = "";
+          if (j.fb_video_id && currentPageId) {
+            if (j.fb_video_id.includes("video:") || j.fb_video_id.includes("reel:")) {
+              const links = j.fb_video_id.split(",").map(part => {
+                const [kind, id] = part.split(":");
+                if (kind === "reel") {
+                  return `<a href="https://www.facebook.com/reel/${id}/" target="_blank">Reel: ${id} ↗</a>`;
+                }
+                return `<a href="https://www.facebook.com/${currentPageId}/videos/${id}/" target="_blank">Video: ${id} ↗</a>`;
+              }).join(" &nbsp;|&nbsp; ");
+              fbLink = `<div class="subtext">${links}</div>`;
+            } else {
+              const fbUrl = j.post_type === "reel"
+                ? `https://www.facebook.com/reel/${j.fb_video_id}/`
+                : `https://www.facebook.com/${currentPageId}/videos/${j.fb_video_id}/`;
+              fbLink = `<div class="subtext">FB ${j.post_type === "reel" ? "Reel" : "Video"}: <a href="${fbUrl}" target="_blank">${j.fb_video_id} ↗</a></div>`;
+            }
+          } else if (j.fb_video_id) {
+            fbLink = `<div class="subtext">FB ID: ${escapeHtml(j.fb_video_id)}</div>`;
+          }
+          const typeLabel = j.post_type === "both" ? "VIDEO + REEL" : (j.post_type === "reel" ? "REEL" : "VIDEO");
           const errLine = j.error_message
             ? `<div class="errtext">Lỗi: ${escapeHtml(j.error_message)}</div>`
             : "";
@@ -462,7 +491,7 @@
             <tr>
               <td>#${j.id}</td>
               <td><span class="badge badge-${j.status}">${j.status}</span></td>
-              <td>${escapeHtml(j.platform)}</td>
+              <td>${escapeHtml(j.platform)}<div class="subtext">${typeLabel}</div></td>
               <td>
                 <strong>${escapeHtml(j.title)}</strong>
                 <div class="subtext"><a href="${escapeHtml(j.source_url)}" target="_blank">${escapeHtml(j.source_url)}</a></div>

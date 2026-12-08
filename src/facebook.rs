@@ -52,6 +52,18 @@ struct FinishUploadResponse {
     success: bool,
 }
 
+#[derive(Debug, Deserialize)]
+struct StartReelResponse {
+    video_id: String,
+    upload_url: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReelUploadStatusResponse {
+    #[serde(default)]
+    success: bool,
+}
+
 impl FacebookClient {
     pub fn new(creds: FacebookCredentials, cfg: FacebookConfig) -> Self {
         Self {
@@ -242,6 +254,102 @@ impl FacebookClient {
         }
 
         Ok(video_id)
+    }
+
+    /// Upload video dưới dạng Facebook Reels thông qua endpoint `/{page_id}/video_reels`.
+    pub async fn upload_reel(&self, video_path: &Path, description: &str) -> Result<String> {
+        let metadata = tokio::fs::metadata(video_path)
+            .await
+            .with_context(|| format!("Không tìm thấy file video: {}", video_path.display()))?;
+        let file_size = metadata.len();
+        if file_size == 0 {
+            anyhow::bail!("File video rỗng (0 bytes): {}", video_path.display());
+        }
+
+        let endpoint = self.graph_url(&format!("{}/video_reels", self.creds.page_id));
+
+        // 1. START REEL UPLOAD
+        info!(
+            "Bắt đầu upload Facebook Reel lên Fanpage {} ({} bytes)...",
+            self.creds.page_id, file_size
+        );
+        let start_resp = self
+            .http
+            .post(&endpoint)
+            .form(&[
+                ("upload_phase", "start"),
+                ("access_token", &self.creds.access_token),
+            ])
+            .send()
+            .await
+            .context("Lỗi khi gọi video_reels upload_phase=start")?;
+
+        let start_status = start_resp.status();
+        let start_body = start_resp.text().await?;
+        if !start_status.is_success() {
+            return Err(format_graph_error(start_status.as_u16(), &start_body));
+        }
+
+        let start_data: StartReelResponse = serde_json::from_str(&start_body)
+            .context("Không parse được phản hồi video_reels upload_phase=start")?;
+
+        // 2. UPLOAD BINARY TO rupload.facebook.com
+        let bytes = tokio::fs::read(video_path)
+            .await
+            .with_context(|| format!("Không thể đọc file video: {}", video_path.display()))?;
+
+        let upload_resp = self
+            .http
+            .post(&start_data.upload_url)
+            .header("Authorization", format!("OAuth {}", self.creds.access_token))
+            .header("offset", "0")
+            .header("file_size", file_size.to_string())
+            .body(bytes)
+            .send()
+            .await
+            .context("Lỗi khi gửi dữ liệu video tới upload_url của Reel")?;
+
+        let up_status = upload_resp.status();
+        let up_body = upload_resp.text().await?;
+        if !up_status.is_success() {
+            return Err(format_graph_error(up_status.as_u16(), &up_body));
+        }
+
+        let up_data: ReelUploadStatusResponse = serde_json::from_str(&up_body)
+            .context("Không parse được phản hồi upload binary của Reel")?;
+        if !up_data.success {
+            anyhow::bail!("Facebook trả về success=false khi tải dữ liệu Reel: {up_body}");
+        }
+
+        // 3. FINISH & PUBLISH REEL
+        info!("Đang hoàn tất đăng Facebook Reel (video_id={})...", start_data.video_id);
+        let finish_resp = self
+            .http
+            .post(&endpoint)
+            .form(&[
+                ("upload_phase", "finish"),
+                ("video_id", &start_data.video_id),
+                ("video_state", "PUBLISHED"),
+                ("description", description),
+                ("access_token", &self.creds.access_token),
+            ])
+            .send()
+            .await
+            .context("Lỗi khi gọi video_reels upload_phase=finish")?;
+
+        let f_status = finish_resp.status();
+        let f_body = finish_resp.text().await?;
+        if !f_status.is_success() {
+            return Err(format_graph_error(f_status.as_u16(), &f_body));
+        }
+
+        let finish_data: ReelUploadStatusResponse = serde_json::from_str(&f_body)
+            .context("Không parse được phản hồi video_reels upload_phase=finish")?;
+        if !finish_data.success {
+            anyhow::bail!("Facebook trả về success=false khi hoàn tất đăng Reel: {f_body}");
+        }
+
+        Ok(start_data.video_id)
     }
 }
 
