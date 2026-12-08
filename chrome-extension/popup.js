@@ -1,6 +1,8 @@
-const API_BASE = "http://127.0.0.1:3000";
+let API_BASE = (localStorage.getItem("fb_reup_api_base") || "http://127.0.0.1:3000").replace(/\/+$/, "");
 
 const statusText = document.getElementById("statusText");
+const serverCfgBox = document.getElementById("serverCfgBox");
+const apiBaseInput = document.getElementById("apiBaseInput");
 const urlInput = document.getElementById("urlInput");
 const analyzeBtn = document.getElementById("analyzeBtn");
 const quickNowBtn = document.getElementById("quickNowBtn");
@@ -28,6 +30,20 @@ function clearMsg() {
 
 document.getElementById("openDashBtn").addEventListener("click", () => {
   chrome.tabs.create({ url: API_BASE });
+});
+
+document.getElementById("toggleCfgBtn").addEventListener("click", () => {
+  apiBaseInput.value = API_BASE;
+  serverCfgBox.style.display = serverCfgBox.style.display === "none" ? "block" : "none";
+});
+
+document.getElementById("saveApiBtn").addEventListener("click", () => {
+  const val = apiBaseInput.value.trim().replace(/\/+$/, "");
+  if (!val.startsWith("http")) return showMsg("URL server phải bắt đầu bằng http:// hoặc https://", true);
+  API_BASE = val;
+  localStorage.setItem("fb_reup_api_base", API_BASE);
+  serverCfgBox.style.display = "none";
+  init();
 });
 
 schedMode.addEventListener("change", () => {
@@ -156,7 +172,7 @@ addBtn.addEventListener("click", async () => {
 scanTabBtn.addEventListener("click", async () => {
   clearMsg();
   scanTabBtn.disabled = true;
-  scanTabBtn.textContent = "Đang quét trên trang...";
+  scanTabBtn.textContent = "Đang cuộn trang quét tất cả Reels (chờ chút)...";
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!tab || !tab.id) throw new Error("Không tìm thấy tab đang mở.");
@@ -164,50 +180,58 @@ scanTabBtn.addEventListener("click", async () => {
     const results = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       func: async () => {
-        // Tự động cuộn xuống vài lần để nạp hết video/reels đang có trên trang
-        let lastHeight = 0;
-        for (let i = 0; i < 6; i++) {
-          const h = document.body.scrollHeight;
-          if (i > 0 && h === lastHeight) break;
-          lastHeight = h;
-          window.scrollTo(0, h);
-          await new Promise((r) => setTimeout(r, 800));
+        const map = new Map();
+        const collect = () => {
+          const root = document.querySelector('[role="main"]') || document;
+          root.querySelectorAll("a[href]").forEach((a) => {
+            const href = a.href || "";
+            let clean = null;
+
+            const fbReel = href.match(/https?:\/\/(?:www\.|m\.)?facebook\.com\/reel\/(\d+)/);
+            const fbVideo = href.match(/https?:\/\/(?:www\.|m\.)?facebook\.com\/[^/]+\/videos\/(\d+)/);
+            const fbWatch = href.match(/https?:\/\/(?:www\.|m\.)?facebook\.com\/watch\/?\?v=(\d+)/);
+            const igReel = href.match(/https?:\/\/(?:www\.)?instagram\.com\/(?:reel|reels|p)\/([A-Za-z0-9_-]+)/);
+            const ttVideo = href.match(/https?:\/\/(?:www\.)?tiktok\.com\/@[^/]+\/video\/(\d+)/);
+            const ytShort = href.match(/https?:\/\/(?:www\.)?youtube\.com\/shorts\/([A-Za-z0-9_-]+)/);
+            const ytWatch = href.match(/https?:\/\/(?:www\.)?youtube\.com\/watch\?v=([A-Za-z0-9_-]+)/);
+
+            if (fbReel) clean = `https://www.facebook.com/reel/${fbReel[1]}`;
+            else if (fbVideo) clean = `https://www.facebook.com/watch/?v=${fbVideo[1]}`;
+            else if (fbWatch) clean = `https://www.facebook.com/watch/?v=${fbWatch[1]}`;
+            else if (igReel) clean = `https://www.instagram.com/reel/${igReel[1]}/`;
+            else if (ttVideo) clean = `https://www.tiktok.com/@user/video/${ttVideo[1]}`;
+            else if (ytShort) clean = `https://www.youtube.com/shorts/${ytShort[1]}`;
+            else if (ytWatch) clean = `https://www.youtube.com/watch?v=${ytWatch[1]}`;
+
+            if (!clean || map.has(clean)) return;
+
+            const img = a.querySelector("img") || a.closest("div")?.querySelector("img");
+            const thumb = img && img.src && img.src.startsWith("http") ? img.src : null;
+            const label = (a.getAttribute("aria-label") || a.innerText || "").trim().replace(/\s+/g, " ");
+            map.set(clean, {
+              url: clean,
+              title: label.slice(0, 120) || null,
+              thumbnail: thumb
+            });
+          });
+        };
+
+        collect();
+        let noNewCount = 0;
+        for (let i = 0; i < 30; i++) {
+          const prevSize = map.size;
+          const scrollH = Math.max(document.body.scrollHeight, document.documentElement.scrollHeight);
+          window.scrollTo(0, scrollH);
+          await new Promise((r) => setTimeout(r, 1500));
+          collect();
+          if (map.size === prevSize) {
+            noNewCount++;
+            if (noNewCount >= 2) break;
+          } else {
+            noNewCount = 0;
+          }
         }
         window.scrollTo(0, 0);
-
-        const map = new Map();
-        const root = document.querySelector('[role="main"]') || document;
-        root.querySelectorAll("a[href]").forEach((a) => {
-          const href = a.href || "";
-          let clean = null;
-
-          const fbReel = href.match(/https?:\/\/(?:www\.|m\.)?facebook\.com\/reel\/(\d+)/);
-          const fbVideo = href.match(/https?:\/\/(?:www\.|m\.)?facebook\.com\/[^/]+\/videos\/(\d+)/);
-          const fbWatch = href.match(/https?:\/\/(?:www\.|m\.)?facebook\.com\/watch\/?\?v=(\d+)/);
-          const igReel = href.match(/https?:\/\/(?:www\.)?instagram\.com\/(?:reel|reels|p)\/([A-Za-z0-9_-]+)/);
-          const ttVideo = href.match(/https?:\/\/(?:www\.)?tiktok\.com\/@[^/]+\/video\/(\d+)/);
-          const ytShort = href.match(/https?:\/\/(?:www\.)?youtube\.com\/shorts\/([A-Za-z0-9_-]+)/);
-          const ytWatch = href.match(/https?:\/\/(?:www\.)?youtube\.com\/watch\?v=([A-Za-z0-9_-]+)/);
-
-          if (fbReel) clean = `https://www.facebook.com/reel/${fbReel[1]}`;
-          else if (fbVideo) clean = `https://www.facebook.com/watch/?v=${fbVideo[1]}`;
-          else if (fbWatch) clean = `https://www.facebook.com/watch/?v=${fbWatch[1]}`;
-          else if (igReel) clean = `https://www.instagram.com/reel/${igReel[1]}/`;
-          else if (ttVideo) clean = `https://www.tiktok.com/@user/video/${ttVideo[1]}`;
-          else if (ytShort) clean = `https://www.youtube.com/shorts/${ytShort[1]}`;
-          else if (ytWatch) clean = `https://www.youtube.com/watch?v=${ytWatch[1]}`;
-
-          if (!clean || map.has(clean)) return;
-
-          const img = a.querySelector("img") || a.closest("div")?.querySelector("img");
-          const thumb = img && img.src && img.src.startsWith("http") ? img.src : null;
-          const label = (a.getAttribute("aria-label") || a.innerText || "").trim().replace(/\s+/g, " ");
-          map.set(clean, {
-            url: clean,
-            title: label.slice(0, 120) || null,
-            thumbnail: thumb
-          });
-        });
         return Array.from(map.values());
       }
     });

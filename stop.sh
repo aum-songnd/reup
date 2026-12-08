@@ -4,23 +4,18 @@ set -euo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PID_FILE="$DIR/data/fb-reup.pid"
 
-if [ ! -f "$PID_FILE" ]; then
-  if pkill -f "fb-reup ui" 2>/dev/null; then
-    echo "Đã tắt FB Reup Studio."
-    command -v notify-send >/dev/null && notify-send "FB Reup Studio" "Đã tắt server" || true
-  else
-    echo "FB Reup Studio hiện không chạy."
-  fi
+if systemctl --user list-unit-files fb-reup.service >/dev/null 2>&1; then
+  systemctl --user stop fb-reup.service || true
+  echo "Đã tắt dịch vụ FB Reup Studio."
   exit 0
 fi
 
-PID="$(cat "$PID_FILE" 2>/dev/null || true)"
-if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
-  kill "$PID"
+if [ -f "$PID_FILE" ]; then
+  PID="$(cat "$PID_FILE" 2>/dev/null || true)"
+  if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
+    kill "$PID"
+  fi
   rm -f "$PID_FILE"
-  echo "Đã tắt FB Reup Studio (PID $PID)."
-  command -v notify-send >/dev/null && notify-send "FB Reup Studio" "Đã tắt server" || true
-else
-  rm -f "$PID_FILE"
-  echo "FB Reup Studio đã tắt từ trước."
 fi
+pkill -f "fb-reup ui" 2>/dev/null || true
+echo "Đã tắt FB Reup Studio."

@@ -31,6 +31,7 @@ Công cụ CLI viết bằng **Rust** giúp tự động phân tích link video 
 2. Copy `.env.example` thành `.env` và `config.example.toml` thành `config.toml` (điền Token + để `yt_dlp_path = "yt-dlp"`).
 3. Build 1 lần: `cargo build --release` (tạo ra `target\release\fb-reup.exe`).
 4. Bấm đúp **`start.bat`** để bật server & mở Web UI, bấm đúp **`stop.bat`** để tắt.
+5. *(Tùy chọn)* Bấm đúp **`install-autostart.bat`** để Windows tự chạy ngầm server mỗi khi mở máy (không hiện cửa sổ đen), và **`uninstall-autostart.bat`** để gỡ bỏ.
 
 ### Chrome Extension
 Load thư mục `chrome-extension/` vào `chrome://extensions/` (bật **Developer mode** → **Load unpacked**).

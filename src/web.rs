@@ -267,7 +267,7 @@ pub async fn serve(cfg: AppConfig, port: u16) -> Result<()> {
         .layer(middleware::from_fn(cors_middleware))
         .with_state(state);
 
-    let addr = format!("127.0.0.1:{port}");
+    let addr = format!("0.0.0.0:{port}");
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     info!("Giao diện Web UI đang chạy tại http://{addr}");
     axum::serve(listener, app).await?;

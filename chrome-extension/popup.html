@@ -114,9 +114,20 @@
   <div class="header">
     <div>
       <h1>FB Reup Studio</h1>
-      <div id="statusText" class="status">Đang kết nối localhost:3000...</div>
+      <div id="statusText" class="status">Đang kết nối server...</div>
     </div>
-    <button id="openDashBtn" class="btn-ghost">Mở Dashboard</button>
+    <div style="display:flex;gap:6px;">
+      <button id="toggleCfgBtn" class="btn-ghost" title="Đổi địa chỉ Server">⚙️</button>
+      <button id="openDashBtn" class="btn-ghost">Mở Dashboard</button>
+    </div>
+  </div>
+
+  <div id="serverCfgBox" style="display:none;margin-bottom:10px;padding:8px;background:var(--card);border:1px solid var(--border);border-radius:7px;">
+    <label for="apiBaseInput" style="margin-top:0;">Địa chỉ Server (ví dụ http://192.168.1.10:3000)</label>
+    <div class="row" style="margin-top:4px;">
+      <input id="apiBaseInput" type="url" style="flex:1;" />
+      <button id="saveApiBtn" class="btn-primary" style="flex:0;">Lưu</button>
+    </div>
   </div>
 
   <label for="urlInput">Link video (tự lấy từ tab hiện tại)</label>
