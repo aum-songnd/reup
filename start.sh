@@ -5,6 +5,8 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$DIR"
 export PATH="$HOME/.local/bin:$PATH"
 
+"$DIR/sync-drive.sh" pull
+
 if systemctl --user list-unit-files fb-reup.service >/dev/null 2>&1; then
   systemctl --user start fb-reup.service
   echo "Đã bật dịch vụ FB Reup Studio tại http://127.0.0.1:3000"

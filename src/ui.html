@@ -517,12 +517,15 @@
         <div style="display:flex; align-items:center; gap:10px;">
           <div class="page-avatar" id="pageAvatar">CG</div>
           <div class="page-meta" style="flex:1;">
-            <div class="page-name" id="sidePageName">Đang kết nối...</div>
+            <div class="page-name"><a id="sidePageLink" href="#" target="_blank" rel="noopener noreferrer" style="color:inherit; text-decoration:none;" title="Mở Fanpage trên Facebook"><span id="sidePageName">Đang kết nối...</span> <span style="font-size:11px; color:var(--blue);">↗</span></a></div>
             <div class="page-id" id="sidePageId">ID: ---</div>
           </div>
         </div>
         <select id="activePageSelect" onchange="onPageSwitch()" style="font-size:12px; padding:6px 8px;"></select>
-        <button class="btn-secondary btn-sm" onclick="openPagesModal()" style="width:100%;">＋ Quản lý / Thêm Fanpage</button>
+        <div style="display:flex; gap:6px;">
+          <a id="openPageBtn" href="#" target="_blank" rel="noopener noreferrer" class="btn-secondary btn-sm" style="flex:1; text-align:center; text-decoration:none;">Mở Page ↗</a>
+          <button class="btn-secondary btn-sm" onclick="openPagesModal()" style="flex:1;">＋ Quản lý</button>
+        </div>
       </div>
 
       <nav class="nav">
@@ -1026,7 +1029,10 @@
     function syncActivePageUI() {
       const page = allPages.find(p => p.id === currentPageId) || allPages[0];
       if (!page) return;
+      const pageUrl = `https://www.facebook.com/${encodeURIComponent(page.id)}`;
       document.getElementById("sidePageName").textContent = page.name;
+      document.getElementById("sidePageLink").href = pageUrl;
+      document.getElementById("openPageBtn").href = pageUrl;
       document.getElementById("sidePageId").textContent = `ID: ${page.id}`;
       document.getElementById("prevPageName").textContent = page.name;
       document.getElementById("pageText").textContent = `Đang chọn: ${page.name}`;
@@ -1059,7 +1065,7 @@
       box.innerHTML = allPages.map(p => `
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px;border:1px solid var(--border);border-radius:8px;margin-bottom:8px;background:var(--surface-2);">
           <div>
-            <strong>${escapeHtml(p.name)}</strong> ${p.is_default ? '<span class="badge badge-published">Mặc định</span>' : ''}
+            <strong><a href="https://www.facebook.com/${encodeURIComponent(p.id)}" target="_blank" rel="noopener noreferrer" style="color:inherit; text-decoration:none;">${escapeHtml(p.name)} ↗</a></strong> ${p.is_default ? '<span class="badge badge-published">Mặc định</span>' : ''}
             <div class="subtext">ID: ${escapeHtml(p.id)}</div>
           </div>
           <div class="actions">

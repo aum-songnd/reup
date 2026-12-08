@@ -1,5 +1,5 @@
 @echo off
-setlocal
+setlocal enabledelayedexpansion
 cd /d "%~dp0"
 
 set "BIN=%~dp0fb-reup.exe"
@@ -13,6 +13,8 @@ if not exist "%BIN%" (
 )
 
 if not exist "data" mkdir "data"
+
+call "%~dp0sync-drive.bat" pull
 
 tasklist /FI "IMAGENAME eq fb-reup.exe" 2>NUL | find /I "fb-reup.exe" >NUL
 if %ERRORLEVEL%==0 (

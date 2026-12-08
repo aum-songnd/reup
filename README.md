@@ -33,6 +33,9 @@ Công cụ CLI viết bằng **Rust** giúp tự động phân tích link video 
 4. Bấm đúp **`start.bat`** để bật server & mở Web UI, bấm đúp **`stop.bat`** để tắt.
 5. *(Tùy chọn)* Bấm đúp **`install-autostart.bat`** để Windows tự chạy ngầm server mỗi khi mở máy (không hiện cửa sổ đen), và **`uninstall-autostart.bat`** để gỡ bỏ.
 
+### Đồng bộ giữa 2 máy (Ubuntu ↔ Windows) qua Google Drive
+Xem hướng dẫn chi tiết tại [SYNC_DRIVE.md](SYNC_DRIVE.md) (đã tích hợp sẵn vào `start.sh` / `stop.sh` và `start.bat` / `stop.bat`).
+
 ### Chrome Extension
 Load thư mục `chrome-extension/` vào `chrome://extensions/` (bật **Developer mode** → **Load unpacked**).
 
