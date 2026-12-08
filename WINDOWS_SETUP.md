@@ -111,7 +111,7 @@ Vào thư mục dự án trên Windows:
 
    > **Lưu ý trên Windows:**
    > - Nếu `yt_dlp_path` vẫn đang là `/home/songnd/.local/bin/yt-dlp` (do copy từ Ubuntu), **phải sửa thành** `yt_dlp_path = "yt-dlp"`.
-   > - Nếu dùng Chrome trên Windows để lấy cookie (`cookies_from_browser = "chrome"`), hãy đảm bảo đã đăng nhập Facebook/TikTok trên Chrome ở máy Windows. Nếu gặp lỗi đọc cookie của Chrome trên Windows, có thể đổi sang `"edge"` hoặc dùng `cookies_file = "cookies.txt"`.
+   > - Trên Windows, Chrome bản mới (127+) khóa file `Cookies` khi đang chạy và bật *App-Bound Encryption*, nên `yt-dlp` thường lỗi khi đọc `cookies_from_browser = "chrome"` (riêng **TikTok** tool tự bỏ qua cookie nên vẫn tải bình thường). Để tải link Facebook/Instagram cần đăng nhập ổn định trên Windows, nên dùng `cookies_from_browser = "firefox"` hoặc xuất file `cookies.txt` (extension *Get cookies.txt LOCALLY*) rồi đặt `cookies_file = "cookies.txt"`.
 
 ---
 
