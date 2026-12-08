@@ -23,6 +23,8 @@ pub struct AppConfig {
     pub facebook: FacebookConfig,
     #[serde(default)]
     pub scheduler: SchedulerConfig,
+    #[serde(default)]
+    pub video_process: VideoProcessConfig,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -54,6 +56,61 @@ pub struct SchedulerConfig {
     pub schedule_on_facebook: bool,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct VideoProcessConfig {
+    /// Bật/tắt bước xử lý video bằng ffmpeg sau khi tải về
+    #[serde(default)]
+    pub enabled: bool,
+    /// Đường dẫn binary ffmpeg
+    #[serde(default = "default_ffmpeg_path")]
+    pub ffmpeg_path: String,
+    /// Đường dẫn binary ffprobe
+    #[serde(default = "default_ffprobe_path")]
+    pub ffprobe_path: String,
+    /// Xóa toàn bộ metadata/chapters gốc của video
+    #[serde(default = "default_true")]
+    pub strip_metadata: bool,
+    /// Re-encode lại video/audio (libx264 + aac)
+    #[serde(default = "default_true")]
+    pub reencode: bool,
+    /// Chỉ số chất lượng libx264 (thấp hơn = nét hơn, mặc định 23)
+    #[serde(default = "default_crf")]
+    pub crf: u8,
+    /// Preset tốc độ encode của libx264 (ultrafast, superfast, veryfast, faster, fast, medium)
+    #[serde(default = "default_preset")]
+    pub preset: String,
+    /// Tốc độ phát video & âm thanh (1.0 = giữ nguyên; ví dụ 1.04 = nhanh hơn 4%)
+    #[serde(default = "default_speed")]
+    pub speed: f64,
+    /// Cắt nhẹ viền mỗi chiều theo % (0.0 = tắt; ví dụ 2.0 = cắt 2% chiều rộng & cao)
+    #[serde(default)]
+    pub crop_percent: f64,
+    /// Đóng khung nền mờ (blur background) bao quanh video
+    #[serde(default)]
+    pub blur_frame: bool,
+    /// Tỷ lệ thu nhỏ video chính bên trong khung nền mờ (mặc định 0.92)
+    #[serde(default = "default_blur_fg_scale")]
+    pub blur_fg_scale: f64,
+    /// Đường dẫn file ảnh logo Page (PNG/WebP) để đóng dấu lên video (để trống = tự lấy avatar Page nếu bật use_page_avatar)
+    #[serde(default)]
+    pub logo_path: Option<PathBuf>,
+    /// Tự động tải avatar Facebook của từng Page làm logo khi `logo_path` để trống
+    #[serde(default = "default_true")]
+    pub use_page_avatar: bool,
+    /// Tỷ lệ chiều rộng logo so với chiều rộng video (mặc định 0.15 = 15%)
+    #[serde(default = "default_logo_scale")]
+    pub logo_scale: f64,
+    /// Vị trí logo: top-left, top-right, bottom-left, bottom-right, center
+    #[serde(default = "default_logo_position")]
+    pub logo_position: String,
+    /// Độ mờ logo (0.0..=1.0, mặc định 0.85)
+    #[serde(default = "default_logo_opacity")]
+    pub logo_opacity: f64,
+    /// Khoảng cách lề (pixel) cho logo
+    #[serde(default = "default_logo_margin")]
+    pub logo_margin: u32,
+}
+
 #[derive(Debug, Clone)]
 pub struct FacebookCredentials {
     pub page_id: String,
@@ -71,6 +128,7 @@ impl Default for AppConfig {
             caption_template: default_caption_template(),
             facebook: FacebookConfig::default(),
             scheduler: SchedulerConfig::default(),
+            video_process: VideoProcessConfig::default(),
         }
     }
 }
@@ -94,6 +152,30 @@ impl Default for SchedulerConfig {
             concurrent_fragments: default_concurrent_fragments(),
             max_concurrent_downloads: default_max_concurrent_downloads(),
             schedule_on_facebook: true,
+        }
+    }
+}
+
+impl Default for VideoProcessConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            ffmpeg_path: default_ffmpeg_path(),
+            ffprobe_path: default_ffprobe_path(),
+            strip_metadata: true,
+            reencode: true,
+            crf: default_crf(),
+            preset: default_preset(),
+            speed: default_speed(),
+            crop_percent: 0.0,
+            blur_frame: false,
+            blur_fg_scale: default_blur_fg_scale(),
+            logo_path: None,
+            use_page_avatar: true,
+            logo_scale: default_logo_scale(),
+            logo_position: default_logo_position(),
+            logo_opacity: default_logo_opacity(),
+            logo_margin: default_logo_margin(),
         }
     }
 }
@@ -145,6 +227,46 @@ fn default_concurrent_fragments() -> u32 {
 
 fn default_max_concurrent_downloads() -> usize {
     3
+}
+
+fn default_ffmpeg_path() -> String {
+    "ffmpeg".to_string()
+}
+
+fn default_ffprobe_path() -> String {
+    "ffprobe".to_string()
+}
+
+fn default_crf() -> u8 {
+    23
+}
+
+fn default_preset() -> String {
+    "fast".to_string()
+}
+
+fn default_speed() -> f64 {
+    1.0
+}
+
+fn default_blur_fg_scale() -> f64 {
+    0.92
+}
+
+fn default_logo_scale() -> f64 {
+    0.15
+}
+
+fn default_logo_position() -> String {
+    "top-right".to_string()
+}
+
+fn default_logo_opacity() -> f64 {
+    0.85
+}
+
+fn default_logo_margin() -> u32 {
+    20
 }
 
 impl AppConfig {

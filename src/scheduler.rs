@@ -145,9 +145,36 @@ pub async fn ensure_downloaded(
                 map.lock().unwrap().insert(job_id, p);
             }
         },
-        cancel_notify,
+        cancel_notify.clone(),
     )
     .await;
+
+    let res = match res {
+        Ok(path) => {
+            if cfg.video_process.enabled {
+                if let Some(map) = progress {
+                    map.lock()
+                        .unwrap()
+                        .insert(job.id, "Đang xử lý video (ffmpeg)...".to_string());
+                }
+                let page_logo = resolve_or_fetch_page_logo(cfg, db, &job.page_id).await;
+                match crate::processor::process_video(
+                    &cfg.video_process,
+                    &path,
+                    page_logo.as_deref(),
+                    cancel_notify,
+                )
+                .await
+                {
+                    Ok(()) => Ok(path),
+                    Err(e) => Err(e),
+                }
+            } else {
+                Ok(path)
+            }
+        }
+        Err(e) => Err(e),
+    };
 
     if let Some(map) = progress {
         map.lock().unwrap().remove(&job.id);
@@ -389,6 +416,8 @@ pub async fn run_scheduler_loop(
 }
 
 /// Phiên bản dùng `Arc<Database>` để chạy nền chung với Web UI.
+/// Tách riêng luồng tải video và luồng lên lịch/đăng Facebook để chạy song song:
+/// video nào tải xong (`ready`) sẽ được đánh thức để lên lịch ngay mà không phải chờ cả hàng đợi tải xong.
 pub async fn run_scheduler_loop_arc(
     cfg: AppConfig,
     db: Arc<Database>,
@@ -397,73 +426,166 @@ pub async fn run_scheduler_loop_arc(
     cancel_map: Option<CancelMap>,
 ) -> Result<()> {
     info!(
-        "Scheduler đã khởi động (chu kỳ kiểm tra: {}s)",
+        "Scheduler đã khởi động (chu kỳ kiểm tra: {}s, song song tải & lên lịch)",
         cfg.scheduler.poll_interval_secs
     );
 
-    let interval = std::time::Duration::from_secs(cfg.scheduler.poll_interval_secs.max(5));
+    let ready_notify = Arc::new(Notify::new());
+    let dl_fut = run_download_worker(
+        cfg.clone(),
+        Arc::clone(&db),
+        progress.clone(),
+        cancel_map.clone(),
+        Arc::clone(&ready_notify),
+    );
+    let upload_fut = run_upload_worker(
+        cfg,
+        db,
+        default_fb,
+        progress,
+        cancel_map,
+        ready_notify,
+    );
+
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {
+            info!("Nhận tín hiệu dừng (Ctrl+C). Đang thoát scheduler...");
+        }
+        _ = async { tokio::join!(dl_fut, upload_fut) } => {}
+    }
+
+    Ok(())
+}
+
+async fn run_download_worker(
+    cfg: AppConfig,
+    db: Arc<Database>,
+    progress: Option<ProgressMap>,
+    cancel_map: Option<CancelMap>,
+    ready_notify: Arc<Notify>,
+) {
+    if !cfg.scheduler.prefetch_downloads {
+        return;
+    }
+
     let dl_semaphore = Arc::new(Semaphore::new(cfg.scheduler.max_concurrent_downloads.max(1)));
-    let mut cooldown_by_page: HashMap<String, DateTime<Utc>> = HashMap::new();
+    let slot_freed = Arc::new(Notify::new());
+    let poll_interval = std::time::Duration::from_secs(cfg.scheduler.poll_interval_secs.clamp(5, 10));
 
     loop {
-        if cfg.scheduler.prefetch_downloads {
-            match db.find_prefetch_jobs() {
-                Ok(prefetch_jobs) => {
-                    for job in prefetch_jobs {
-                        let Ok(permit) = Arc::clone(&dl_semaphore).try_acquire_owned() else {
-                            break;
-                        };
-                        let bg_cfg = cfg.clone();
-                        let bg_db = Arc::clone(&db);
-                        let bg_progress = progress.clone();
-                        let bg_cancel = cancel_map.clone();
-                        tokio::spawn(async move {
-                            let _permit = permit;
-                            if let Err(e) = ensure_downloaded(
-                                &bg_cfg,
-                                &bg_db,
-                                &job,
-                                bg_progress.as_ref(),
-                                bg_cancel.as_ref(),
-                            )
-                            .await
-                            {
+        match db.find_prefetch_jobs() {
+            Ok(prefetch_jobs) => {
+                for job in prefetch_jobs {
+                    let Ok(permit) = Arc::clone(&dl_semaphore).try_acquire_owned() else {
+                        break;
+                    };
+                    let bg_cfg = cfg.clone();
+                    let bg_db = Arc::clone(&db);
+                    let bg_progress = progress.clone();
+                    let bg_cancel = cancel_map.clone();
+                    let bg_ready = Arc::clone(&ready_notify);
+                    let bg_freed = Arc::clone(&slot_freed);
+                    tokio::spawn(async move {
+                        let _permit = permit;
+                        match ensure_downloaded(
+                            &bg_cfg,
+                            &bg_db,
+                            &job,
+                            bg_progress.as_ref(),
+                            bg_cancel.as_ref(),
+                        )
+                        .await
+                        {
+                            Ok(_) => {
+                                bg_ready.notify_one();
+                            }
+                            Err(e) => {
                                 error!("Lỗi tải trước video #{}: {e:#}", job.id);
                             }
-                        });
-                    }
+                        }
+                        bg_freed.notify_one();
+                    });
                 }
-                Err(e) => error!("Lỗi truy vấn prefetch jobs: {e:#}"),
             }
+            Err(e) => error!("Lỗi truy vấn prefetch jobs: {e:#}"),
         }
 
+        tokio::select! {
+            _ = slot_freed.notified() => {}
+            _ = tokio::time::sleep(poll_interval) => {}
+        }
+    }
+}
+
+async fn run_upload_worker(
+    cfg: AppConfig,
+    db: Arc<Database>,
+    default_fb: Option<FacebookClient>,
+    progress: Option<ProgressMap>,
+    cancel_map: Option<CancelMap>,
+    ready_notify: Arc<Notify>,
+) {
+    const MAX_FB_SCHEDULED_PER_PAGE: usize = 45;
+    let poll_interval = std::time::Duration::from_secs(cfg.scheduler.poll_interval_secs.clamp(5, 15));
+    let mut next_allowed_by_page: HashMap<String, DateTime<Utc>> = HashMap::new();
+
+    loop {
         if cfg.scheduler.schedule_on_facebook {
             let now = Utc::now();
+            let mut fb_scheduled_counts: HashMap<String, usize> = HashMap::new();
             match db.find_fb_schedulable_jobs(now + Duration::minutes(11), now + Duration::days(29)) {
                 Ok(sched_jobs) => {
                     for job in sched_jobs {
-                        if cooldown_by_page
+                        if next_allowed_by_page
                             .get(&job.page_id)
                             .is_some_and(|until| Utc::now() < *until)
                         {
                             continue;
                         }
+                        let count = match fb_scheduled_counts.get(&job.page_id) {
+                            Some(&c) => c,
+                            None => {
+                                let c = db
+                                    .count_future_fb_scheduled(&job.page_id, Utc::now())
+                                    .unwrap_or(0);
+                                fb_scheduled_counts.insert(job.page_id.clone(), c);
+                                c
+                            }
+                        };
+                        if count >= MAX_FB_SCHEDULED_PER_PAGE {
+                            continue;
+                        }
                         let Some(fb) = resolve_fb_for_job(&cfg, &db, &job, default_fb.as_ref()) else {
                             continue;
                         };
-                        match schedule_on_fb_job(&cfg, &db, &fb, &job, progress.as_ref(), cancel_map.as_ref()).await {
+                        match schedule_on_fb_job(
+                            &cfg,
+                            &db,
+                            &fb,
+                            &job,
+                            progress.as_ref(),
+                            cancel_map.as_ref(),
+                        )
+                        .await
+                        {
                             Ok(_) => {
-                                tokio::select! {
-                                    _ = tokio::time::sleep(std::time::Duration::from_secs(60)) => {}
-                                    _ = tokio::signal::ctrl_c() => return Ok(()),
-                                }
+                                *fb_scheduled_counts.entry(job.page_id.clone()).or_insert(0) += 1;
+                                next_allowed_by_page
+                                    .insert(job.page_id.clone(), Utc::now() + Duration::seconds(180));
                             }
                             Err(e) => {
                                 let msg = format!("{e:#}");
                                 error!("Lỗi lên lịch trên Facebook cho job #{}: {msg}", job.id);
-                                if msg.contains("code=Some(368)") || msg.contains("1390008") || msg.contains("spam") {
-                                    warn!("Page {} đang bị giới hạn tần suất (code 368). Tạm nghỉ 15 phút...", job.page_id);
-                                    cooldown_by_page.insert(job.page_id.clone(), Utc::now() + Duration::minutes(15));
+                                if msg.contains("code=Some(368)")
+                                    || msg.contains("1390008")
+                                    || msg.contains("spam")
+                                {
+                                    warn!(
+                                        "Page {} đang bị giới hạn tần suất (code 368). Tạm nghỉ 15 phút...",
+                                        job.page_id
+                                    );
+                                    next_allowed_by_page
+                                        .insert(job.page_id.clone(), Utc::now() + Duration::minutes(15));
                                 }
                             }
                         }
@@ -476,7 +598,7 @@ pub async fn run_scheduler_loop_arc(
         match db.find_due_jobs(Utc::now()) {
             Ok(due_jobs) => {
                 for job in due_jobs {
-                    if cooldown_by_page
+                    if next_allowed_by_page
                         .get(&job.page_id)
                         .is_some_and(|until| Utc::now() < *until)
                     {
@@ -485,19 +607,33 @@ pub async fn run_scheduler_loop_arc(
                     let Some(fb) = resolve_fb_for_job(&cfg, &db, &job, default_fb.as_ref()) else {
                         continue;
                     };
-                    match process_single_job(&cfg, &db, &fb, &job, progress.as_ref(), cancel_map.as_ref()).await {
+                    match process_single_job(
+                        &cfg,
+                        &db,
+                        &fb,
+                        &job,
+                        progress.as_ref(),
+                        cancel_map.as_ref(),
+                    )
+                    .await
+                    {
                         Ok(_) => {
-                            tokio::select! {
-                                _ = tokio::time::sleep(std::time::Duration::from_secs(30)) => {}
-                                _ = tokio::signal::ctrl_c() => return Ok(()),
-                            }
+                            next_allowed_by_page
+                                .insert(job.page_id.clone(), Utc::now() + Duration::seconds(30));
                         }
                         Err(e) => {
-                            let msg = format!("{e:#}");
+                            let msg = format!("{err:#}", err = e);
                             error!("Lỗi đăng video #{}: {msg}", job.id);
-                            if msg.contains("code=Some(368)") || msg.contains("1390008") || msg.contains("spam") {
-                                warn!("Page {} đang bị giới hạn tần suất (code 368). Tạm nghỉ 15 phút...", job.page_id);
-                                cooldown_by_page.insert(job.page_id.clone(), Utc::now() + Duration::minutes(15));
+                            if msg.contains("code=Some(368)")
+                                || msg.contains("1390008")
+                                || msg.contains("spam")
+                            {
+                                warn!(
+                                    "Page {} đang bị giới hạn tần suất (code 368). Tạm nghỉ 15 phút...",
+                                    job.page_id
+                                );
+                                next_allowed_by_page
+                                    .insert(job.page_id.clone(), Utc::now() + Duration::minutes(15));
                             }
                         }
                     }
@@ -507,15 +643,10 @@ pub async fn run_scheduler_loop_arc(
         }
 
         tokio::select! {
-            _ = tokio::time::sleep(interval) => {}
-            _ = tokio::signal::ctrl_c() => {
-                info!("Nhận tín hiệu dừng (Ctrl+C). Đang thoát scheduler...");
-                break;
-            }
+            _ = ready_notify.notified() => {}
+            _ = tokio::time::sleep(poll_interval) => {}
         }
     }
-
-    Ok(())
 }
 
 fn resolve_fb_for_job(
@@ -536,4 +667,57 @@ fn resolve_fb_for_job(
         }
     }
     default_fb.cloned()
+}
+
+async fn resolve_or_fetch_page_logo(
+    cfg: &AppConfig,
+    db: &Database,
+    page_id: &str,
+) -> Option<PathBuf> {
+    if !cfg.video_process.use_page_avatar || page_id.trim().is_empty() {
+        return None;
+    }
+    if let Some(ref custom) = cfg.video_process.logo_path {
+        if !custom.to_string_lossy().trim().is_empty() && custom.is_file() {
+            return None;
+        }
+    }
+
+    let base_dir = cfg
+        .db_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("data"));
+    let avatar_path = base_dir.join("logos").join(format!("{page_id}.png"));
+    if tokio::fs::try_exists(&avatar_path).await.unwrap_or(false) {
+        return Some(avatar_path);
+    }
+
+    let token = db
+        .get_page(page_id)
+        .ok()
+        .flatten()
+        .map(|p| p.access_token)
+        .or_else(|| {
+            FacebookCredentials::from_env()
+                .ok()
+                .filter(|c| c.page_id == page_id)
+                .map(|c| c.access_token)
+        })?;
+
+    match FacebookClient::download_page_avatar(
+        &cfg.facebook.api_version,
+        page_id,
+        &token,
+        &cfg.video_process.ffmpeg_path,
+        &avatar_path,
+    )
+    .await
+    {
+        Ok(()) => Some(avatar_path),
+        Err(e) => {
+            warn!("Không thể lấy avatar Page {page_id} làm logo: {e:#}");
+            None
+        }
+    }
 }

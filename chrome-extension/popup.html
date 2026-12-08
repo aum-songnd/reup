@@ -108,6 +108,68 @@
     }
     .msg.ok { display: block; background: rgba(16, 185, 129, 0.15); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.35); }
     .msg.err { display: block; background: rgba(239, 68, 68, 0.15); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.35); }
+    .panel {
+      display: none;
+      margin-bottom: 10px;
+      padding: 10px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+    }
+    .panel.active { display: block; }
+    .page-bar {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+    .page-bar select { flex: 1; }
+    .page-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 8px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      margin-bottom: 6px;
+      background: var(--bg);
+    }
+    .page-item-info { min-width: 0; flex: 1; }
+    .page-item-name {
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .page-item-id { font-size: 10px; color: var(--muted); }
+    .badge-default {
+      display: inline-block;
+      font-size: 10px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: rgba(16, 185, 129, 0.18);
+      color: #6ee7b7;
+      margin-left: 4px;
+      font-weight: 600;
+    }
+    .page-actions { display: flex; gap: 4px; flex-shrink: 0; }
+    .btn-xs { padding: 4px 7px; font-size: 10px; border-radius: 5px; }
+    .btn-danger-soft {
+      background: rgba(239, 68, 68, 0.15);
+      color: #fca5a5;
+      border: 1px solid rgba(239, 68, 68, 0.35);
+    }
+    .chk-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 8px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .chk-row input { width: auto; margin: 0; }
   </style>
 </head>
 <body>
@@ -117,17 +179,43 @@
       <div id="statusText" class="status">Đang kết nối server...</div>
     </div>
     <div style="display:flex;gap:6px;">
+      <button id="togglePagesBtn" class="btn-ghost" title="Quản lý Fanpage">📄 Page</button>
       <button id="toggleCfgBtn" class="btn-ghost" title="Đổi địa chỉ Server">⚙️</button>
       <button id="openDashBtn" class="btn-ghost">Mở Dashboard</button>
     </div>
   </div>
 
-  <div id="serverCfgBox" style="display:none;margin-bottom:10px;padding:8px;background:var(--card);border:1px solid var(--border);border-radius:7px;">
+  <div id="serverCfgBox" class="panel">
     <label for="apiBaseInput" style="margin-top:0;">Địa chỉ Server (ví dụ http://192.168.1.10:3000)</label>
     <div class="row" style="margin-top:4px;">
       <input id="apiBaseInput" type="url" style="flex:1;" />
       <button id="saveApiBtn" class="btn-primary" style="flex:0;">Lưu</button>
     </div>
+  </div>
+
+  <div id="pagesBox" class="panel">
+    <div style="font-size:12px;font-weight:700;margin-bottom:8px;">Quản lý Fanpage</div>
+    <div id="pagesList"></div>
+    <div style="border-top:1px solid var(--border);margin-top:8px;padding-top:8px;">
+      <label for="newPageIdInput" style="margin-top:0;">Thêm Fanpage mới (Page ID)</label>
+      <input id="newPageIdInput" type="text" placeholder="Ví dụ: 123456789012345" />
+      <label for="newPageTokenInput">Page Access Token</label>
+      <input id="newPageTokenInput" type="password" placeholder="EAA..." />
+      <label class="chk-row">
+        <input id="newPageDefaultChk" type="checkbox" />
+        Đặt làm Fanpage mặc định
+      </label>
+      <div class="row" style="margin-top:8px;">
+        <button id="addPageBtn" class="btn-primary">Thêm Fanpage</button>
+      </div>
+    </div>
+  </div>
+
+  <label for="pageSelect" style="margin-top:0;">Fanpage đăng bài</label>
+  <div class="page-bar">
+    <select id="pageSelect">
+      <option value="">Đang tải Fanpage...</option>
+    </select>
   </div>
 
   <label for="urlInput">Link video (tự lấy từ tab hiện tại)</label>

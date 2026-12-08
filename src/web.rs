@@ -413,9 +413,20 @@ async fn thumb_handler(Query(q): Query<ThumbQuery>) -> Response {
     }
 }
 
+#[derive(Deserialize)]
+struct ListJobsQuery {
+    page_id: Option<String>,
+}
+
 async fn list_jobs_handler(
     State(state): State<Arc<AppState>>,
+    Query(query): Query<ListJobsQuery>,
 ) -> Result<Json<Vec<JobDto>>, ApiError> {
+    let filter_page_id = query
+        .page_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let jobs = state.db.list_jobs(None)?;
     let pages = state.db.list_pages().unwrap_or_default();
     let page_names: HashMap<String, String> = pages.into_iter().map(|p| (p.id, p.name)).collect();
@@ -423,6 +434,7 @@ async fn list_jobs_handler(
     let dtos = jobs
         .into_iter()
         .rev()
+        .filter(|j| filter_page_id.is_none_or(|pid| j.page_id == pid))
         .map(|j| {
             let page_name = page_names
                 .get(&j.page_id)

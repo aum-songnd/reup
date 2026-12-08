@@ -384,6 +384,18 @@ impl Database {
         Ok(out)
     }
 
+    /// Đếm số bài đang ở trạng thái `scheduled_fb` (chưa tới giờ đăng) của một Fanpage.
+    pub fn count_future_fb_scheduled(&self, page_id: &str, now: DateTime<Utc>) -> Result<usize> {
+        let conn = self.conn.lock().unwrap();
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM jobs
+             WHERE page_id = ?1 AND status = 'scheduled_fb' AND scheduled_at > ?2",
+            params![page_id, now.to_rfc3339()],
+            |r| r.get(0),
+        )?;
+        Ok(count.max(0) as usize)
+    }
+
     /// Tìm các job đã tải xong (`ready`) có giờ hẹn nằm trong khoảng [now + 11 phút .. now + 29 ngày] để đẩy lên mục "Đã lên lịch" của Facebook.
     pub fn find_fb_schedulable_jobs(&self, min_time: DateTime<Utc>, max_time: DateTime<Utc>) -> Result<Vec<VideoJob>> {
         let conn = self.conn.lock().unwrap();

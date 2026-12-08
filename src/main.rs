@@ -3,6 +3,7 @@ mod config;
 mod db;
 mod downloader;
 mod facebook;
+mod processor;
 mod scheduler;
 mod web;
 

@@ -1038,6 +1038,7 @@
     function onPageSwitch() {
       currentPageId = document.getElementById("activePageSelect").value;
       syncActivePageUI();
+      loadJobs();
     }
 
     function openPagesModal() {
@@ -1232,9 +1233,17 @@
       }
     }
 
+    function getActivePageJobs() {
+      if (!currentPageId) return allJobs;
+      return allJobs.filter(j => j.page_id === currentPageId);
+    }
+
     async function loadJobs() {
       try {
-        const res = await fetch("/api/jobs");
+        const url = currentPageId
+          ? `/api/jobs?page_id=${encodeURIComponent(currentPageId)}`
+          : "/api/jobs";
+        const res = await fetch(url);
         allJobs = await res.json();
         updateStats();
         renderJobs();
@@ -1244,15 +1253,16 @@
     }
 
     function updateStats() {
-      document.getElementById("statTotal").textContent = allJobs.length;
-      document.getElementById("statPublished").textContent = allJobs.filter(j => j.status === "published" || j.status === "scheduled_fb").length;
-      document.getElementById("statPending").textContent = allJobs.filter(j => ["pending", "downloading", "ready", "uploading"].includes(j.status)).length;
-      document.getElementById("statFailed").textContent = allJobs.filter(j => j.status === "failed").length;
+      const pageJobs = getActivePageJobs();
+      document.getElementById("statTotal").textContent = pageJobs.length;
+      document.getElementById("statPublished").textContent = pageJobs.filter(j => j.status === "published" || j.status === "scheduled_fb").length;
+      document.getElementById("statPending").textContent = pageJobs.filter(j => ["pending", "downloading", "ready", "uploading"].includes(j.status)).length;
+      document.getElementById("statFailed").textContent = pageJobs.filter(j => j.status === "failed").length;
     }
 
     function renderJobs() {
       const tbody = document.getElementById("jobsBody");
-      const filtered = allJobs.filter(j => {
+      const filtered = getActivePageJobs().filter(j => {
         if (currentFilter === "all") return true;
         if (currentFilter === "pending") return ["pending", "downloading", "ready", "uploading"].includes(j.status);
         if (currentFilter === "published") return j.status === "published" || j.status === "scheduled_fb";
@@ -1329,7 +1339,17 @@
           btns += `<button class="btn-secondary btn-sm" onclick="jobAction(${j.id}, 'delete')">Xóa</button>`;
         }
 
-        const statusLabel = j.status === "scheduled_fb" ? "ĐÃ LÊN LỊCH FB" : j.status;
+        const STATUS_LABELS = {
+          pending: "CHỜ TẢI",
+          downloading: "ĐANG TẢI",
+          ready: "SẴN SÀNG",
+          uploading: "ĐANG ĐĂNG",
+          scheduled_fb: "ĐÃ LÊN LỊCH FB",
+          published: "ĐÃ ĐĂNG",
+          failed: "BỊ LỖI",
+          cancelled: "ĐÃ HỦY",
+        };
+        const statusLabel = STATUS_LABELS[j.status] || j.status;
 
         return `
           <tr>
@@ -1418,8 +1438,10 @@
       }
     }
 
-    loadStatus().then(loadPages).then(checkImportedBatch);
-    loadJobs();
+    loadStatus().then(loadPages).then(() => {
+      loadJobs();
+      checkImportedBatch();
+    });
     setInterval(loadJobs, 1500);
   </script>
 </body>

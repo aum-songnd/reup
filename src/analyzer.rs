@@ -42,8 +42,13 @@ pub async fn analyze_url(
     cookie_args: &[String],
     url: &str,
 ) -> Result<VideoMetadata> {
+    let effective_cookies: &[String] = if url.to_ascii_lowercase().contains("tiktok.com") {
+        &[]
+    } else {
+        cookie_args
+    };
     let output = Command::new(yt_dlp_path)
-        .args(cookie_args)
+        .args(effective_cookies)
         .args([
             "--dump-single-json",
             "--no-playlist",

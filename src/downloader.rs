@@ -30,9 +30,16 @@ where
         .context("Đường dẫn thư mục tải về chứa ký tự không hợp lệ")?;
 
     let fragments_str = concurrent_fragments.max(1).to_string();
+    // TikTok thường trả 403 Forbidden khi dùng cookie trình duyệt không khớp TLS fingerprint;
+    // tải không kèm cookie (kết hợp curl_cffi impersonation) ổn định hơn.
+    let effective_cookies: &[String] = if url.to_ascii_lowercase().contains("tiktok.com") {
+        &[]
+    } else {
+        cookie_args
+    };
     let mut child = Command::new(yt_dlp_path)
         .env("PYTHONUNBUFFERED", "1")
-        .args(cookie_args)
+        .args(effective_cookies)
         .args([
             "--no-playlist",
             "--no-warnings",
@@ -50,7 +57,7 @@ where
             "--progress-template",
             "download:PROGRESS:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress._downloaded_bytes_str)s|%(progress._total_bytes_str)s",
             "-f",
-            "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/bv*[height<=1080]+ba/b[ext=mp4]/b",
+            "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/bv*[height<=1080]+ba/b[ext=mp4][vcodec!=none]/b[vcodec!=none]",
             "--merge-output-format",
             "mp4",
             "--print",
@@ -131,7 +138,13 @@ where
     let stderr_text = stderr_handle.await.unwrap_or_default();
 
     if !status.success() {
-        anyhow::bail!("yt-dlp tải video thất bại: {}", stderr_text.trim());
+        let err_msg = stderr_text.trim();
+        if err_msg.contains("Requested format is not available") {
+            anyhow::bail!(
+                "Bài viết không có video để tải (thường là bài ảnh trượt / chỉ có âm thanh trên TikTok)"
+            );
+        }
+        anyhow::bail!("yt-dlp tải video thất bại: {err_msg}");
     }
 
     let filepath_line = last_filepath
@@ -140,6 +153,18 @@ where
     let path = PathBuf::from(filepath_line);
     if !tokio::fs::try_exists(&path).await.unwrap_or(false) {
         anyhow::bail!("File video sau khi tải không tồn tại tại: {}", path.display());
+    }
+
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        if matches!(
+            ext.to_ascii_lowercase().as_str(),
+            "mp3" | "m4a" | "aac" | "ogg" | "opus" | "wav" | "flac"
+        ) {
+            let _ = tokio::fs::remove_file(&path).await;
+            anyhow::bail!(
+                "Nội dung chỉ có âm thanh (.{ext}), không phải video (ví dụ bài ảnh trượt TikTok) — đã bỏ qua để tránh lỗi khi đăng Facebook"
+            );
+        }
     }
 
     Ok(path)

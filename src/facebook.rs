@@ -157,6 +157,81 @@ impl FacebookClient {
         })
     }
 
+    /// Tải avatar của Fanpage từ Facebook Graph API và bo tròn thành PNG nền trong suốt.
+    pub async fn download_page_avatar(
+        api_version: &str,
+        page_id: &str,
+        access_token: &str,
+        ffmpeg_path: &str,
+        dest_png: &Path,
+    ) -> Result<()> {
+        if let Some(parent) = dest_png.parent() {
+            tokio::fs::create_dir_all(parent).await?;
+        }
+        let http = reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(15))
+            .timeout(std::time::Duration::from_secs(30))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+
+        let url = format!("https://graph.facebook.com/{api_version}/{page_id}/picture");
+        let resp = http
+            .get(&url)
+            .query(&[
+                ("width", "400"),
+                ("redirect", "1"),
+                ("access_token", access_token),
+            ])
+            .send()
+            .await
+            .context("Lỗi tải avatar Fanpage từ Facebook")?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            anyhow::bail!("Không tải được avatar Page {page_id} (HTTP {status}): {body}");
+        }
+
+        let bytes = resp.bytes().await?;
+        let raw_tmp = dest_png.with_extension("raw.tmp");
+        tokio::fs::write(&raw_tmp, &bytes).await?;
+
+        let out = tokio::process::Command::new(ffmpeg_path)
+            .args([
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+            ])
+            .arg(&raw_tmp)
+            .args([
+                "-vf",
+                "scale=256:256:force_original_aspect_ratio=increase,crop=256:256,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(lte(hypot(X-W/2,Y-H/2),W/2-2),255,0)'",
+                "-frames:v",
+                "1",
+                "-update",
+                "1",
+            ])
+            .arg(dest_png)
+            .output()
+            .await;
+
+        let _ = tokio::fs::remove_file(&raw_tmp).await;
+
+        match out {
+            Ok(o) if o.status.success() => {
+                info!("Đã tải & bo tròn avatar Page {} -> {}", page_id, dest_png.display());
+                Ok(())
+            }
+            Ok(o) => {
+                let err = String::from_utf8_lossy(&o.stderr);
+                anyhow::bail!("ffmpeg bo tròn avatar Page {page_id} thất bại: {err}");
+            }
+            Err(e) => Err(e).context("Không thể chạy ffmpeg để xử lý avatar Page"),
+        }
+    }
+
     /// Upload video lên Fanpage bằng giao thức Resumable Upload (3 bước: start -> transfer -> finish).
     /// Nếu `scheduled_publish_time` là `Some(unix_ts)`, video sẽ được lên lịch thẳng trên Facebook.
     pub async fn upload_video<F>(

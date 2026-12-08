@@ -1,8 +1,17 @@
 let API_BASE = (localStorage.getItem("fb_reup_api_base") || "http://127.0.0.1:3000").replace(/\/+$/, "");
+let selectedPageId = localStorage.getItem("fb_reup_page_id") || "";
+let allPages = [];
 
 const statusText = document.getElementById("statusText");
 const serverCfgBox = document.getElementById("serverCfgBox");
+const pagesBox = document.getElementById("pagesBox");
 const apiBaseInput = document.getElementById("apiBaseInput");
+const pageSelect = document.getElementById("pageSelect");
+const pagesList = document.getElementById("pagesList");
+const newPageIdInput = document.getElementById("newPageIdInput");
+const newPageTokenInput = document.getElementById("newPageTokenInput");
+const newPageDefaultChk = document.getElementById("newPageDefaultChk");
+const addPageBtn = document.getElementById("addPageBtn");
 const urlInput = document.getElementById("urlInput");
 const analyzeBtn = document.getElementById("analyzeBtn");
 const quickNowBtn = document.getElementById("quickNowBtn");
@@ -34,7 +43,13 @@ document.getElementById("openDashBtn").addEventListener("click", () => {
 
 document.getElementById("toggleCfgBtn").addEventListener("click", () => {
   apiBaseInput.value = API_BASE;
-  serverCfgBox.style.display = serverCfgBox.style.display === "none" ? "block" : "none";
+  pagesBox.classList.remove("active");
+  serverCfgBox.classList.toggle("active");
+});
+
+document.getElementById("togglePagesBtn").addEventListener("click", () => {
+  serverCfgBox.classList.remove("active");
+  pagesBox.classList.toggle("active");
 });
 
 document.getElementById("saveApiBtn").addEventListener("click", () => {
@@ -42,8 +57,171 @@ document.getElementById("saveApiBtn").addEventListener("click", () => {
   if (!val.startsWith("http")) return showMsg("URL server phải bắt đầu bằng http:// hoặc https://", true);
   API_BASE = val;
   localStorage.setItem("fb_reup_api_base", API_BASE);
-  serverCfgBox.style.display = "none";
+  serverCfgBox.classList.remove("active");
   init();
+});
+
+pageSelect.addEventListener("change", () => {
+  selectedPageId = pageSelect.value;
+  localStorage.setItem("fb_reup_page_id", selectedPageId);
+  syncStatusText();
+});
+
+function syncStatusText() {
+  const active = allPages.find((p) => p.id === selectedPageId) || allPages[0];
+  if (active) {
+    statusText.textContent = `Fanpage: ${active.name}`;
+    statusText.className = "status ok";
+  }
+}
+
+function renderPagesUI() {
+  if (!allPages.length) {
+    pageSelect.innerHTML = `<option value="">Chưa có Fanpage</option>`;
+    pagesList.innerHTML = `<div style="font-size:11px;color:var(--muted);">Chưa có Fanpage nào. Hãy thêm bên dưới.</div>`;
+    return;
+  }
+
+  if (!selectedPageId || !allPages.some((p) => p.id === selectedPageId)) {
+    const def = allPages.find((p) => p.is_default) || allPages[0];
+    selectedPageId = def.id;
+    localStorage.setItem("fb_reup_page_id", selectedPageId);
+  }
+
+  pageSelect.innerHTML = "";
+  allPages.forEach((p) => {
+    const opt = document.createElement("option");
+    opt.value = p.id;
+    opt.textContent = `${p.name}${p.is_default ? " (Mặc định)" : ""}`;
+    if (p.id === selectedPageId) opt.selected = true;
+    pageSelect.appendChild(opt);
+  });
+
+  pagesList.innerHTML = "";
+  allPages.forEach((p) => {
+    const row = document.createElement("div");
+    row.className = "page-item";
+
+    const info = document.createElement("div");
+    info.className = "page-item-info";
+
+    const nameEl = document.createElement("div");
+    nameEl.className = "page-item-name";
+    nameEl.textContent = p.name;
+    if (p.is_default) {
+      const badge = document.createElement("span");
+      badge.className = "badge-default";
+      badge.textContent = "Mặc định";
+      nameEl.appendChild(badge);
+    }
+
+    const idEl = document.createElement("div");
+    idEl.className = "page-item-id";
+    idEl.textContent = `ID: ${p.id}`;
+
+    info.appendChild(nameEl);
+    info.appendChild(idEl);
+    row.appendChild(info);
+
+    const actions = document.createElement("div");
+    actions.className = "page-actions";
+
+    if (!p.is_default) {
+      const defBtn = document.createElement("button");
+      defBtn.className = "btn-ghost btn-xs";
+      defBtn.textContent = "Mặc định";
+      defBtn.addEventListener("click", () => setDefaultPage(p.id));
+      actions.appendChild(defBtn);
+    }
+
+    if (allPages.length > 1) {
+      const delBtn = document.createElement("button");
+      delBtn.className = "btn-xs btn-danger-soft";
+      delBtn.textContent = "Xóa";
+      delBtn.addEventListener("click", () => deletePage(p.id, p.name));
+      actions.appendChild(delBtn);
+    }
+
+    row.appendChild(actions);
+    pagesList.appendChild(row);
+  });
+
+  syncStatusText();
+}
+
+async function loadPages() {
+  const res = await fetch(`${API_BASE}/api/pages`);
+  if (!res.ok) throw new Error("Không tải được danh sách Fanpage");
+  allPages = await res.json();
+  renderPagesUI();
+}
+
+async function setDefaultPage(id) {
+  clearMsg();
+  try {
+    const res = await fetch(`${API_BASE}/api/pages/${encodeURIComponent(id)}/default`, { method: "POST" });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Không thể đặt mặc định");
+    selectedPageId = id;
+    localStorage.setItem("fb_reup_page_id", selectedPageId);
+    await loadPages();
+    showMsg(data.message || "Đã đặt làm Fanpage mặc định.");
+  } catch (e) {
+    showMsg(e.message, true);
+  }
+}
+
+async function deletePage(id, name) {
+  if (!confirm(`Xóa Fanpage "${name}" khỏi danh sách?`)) return;
+  clearMsg();
+  try {
+    const res = await fetch(`${API_BASE}/api/pages/${encodeURIComponent(id)}/delete`, { method: "POST" });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Không thể xóa Fanpage");
+    if (selectedPageId === id) {
+      selectedPageId = "";
+      localStorage.removeItem("fb_reup_page_id");
+    }
+    await loadPages();
+    showMsg(data.message || "Đã xóa Fanpage.");
+  } catch (e) {
+    showMsg(e.message, true);
+  }
+}
+
+addPageBtn.addEventListener("click", async () => {
+  const page_id = newPageIdInput.value.trim();
+  const access_token = newPageTokenInput.value.trim();
+  const is_default = newPageDefaultChk.checked;
+  if (!page_id || !access_token) {
+    return showMsg("Vui lòng nhập đầy đủ Page ID và Page Access Token.", true);
+  }
+
+  clearMsg();
+  addPageBtn.disabled = true;
+  addPageBtn.textContent = "Đang xác thực...";
+  try {
+    const res = await fetch(`${API_BASE}/api/pages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ page_id, access_token, is_default })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Không thể thêm Fanpage");
+
+    selectedPageId = data.id;
+    localStorage.setItem("fb_reup_page_id", selectedPageId);
+    newPageIdInput.value = "";
+    newPageTokenInput.value = "";
+    newPageDefaultChk.checked = false;
+    await loadPages();
+    showMsg(`Đã thêm Fanpage: ${data.name}!`);
+  } catch (e) {
+    showMsg(e.message, true);
+  } finally {
+    addPageBtn.disabled = false;
+    addPageBtn.textContent = "Thêm Fanpage";
+  }
 });
 
 schedMode.addEventListener("change", () => {
@@ -66,20 +244,24 @@ async function init() {
     console.error(e);
   }
 
-  // Kiểm tra server local
+  // Kiểm tra server local & tải danh sách Fanpage
   try {
     const res = await fetch(`${API_BASE}/api/status`);
     const data = await res.json();
-    if (data.page_name) {
-      statusText.textContent = `Fanpage: ${data.page_name}`;
-      statusText.className = "status ok";
-    } else {
-      statusText.textContent = data.auth_error || "Chưa kết nối Fanpage";
-      statusText.className = "status err";
+    await loadPages();
+    if (!allPages.length) {
+      if (data.page_name) {
+        statusText.textContent = `Fanpage: ${data.page_name}`;
+        statusText.className = "status ok";
+      } else {
+        statusText.textContent = data.auth_error || "Chưa kết nối Fanpage";
+        statusText.className = "status err";
+      }
     }
   } catch (e) {
     statusText.textContent = "Chưa bật server (chạy: fb-reup ui)";
     statusText.className = "status err";
+    pageSelect.innerHTML = `<option value="">Không kết nối được server</option>`;
   }
 }
 
@@ -124,7 +306,7 @@ quickNowBtn.addEventListener("click", async () => {
     const res = await fetch(`${API_BASE}/api/jobs`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url, at: "now" })
+      body: JSON.stringify({ url, at: "now", page_id: selectedPageId || null })
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Không thể đăng");
@@ -156,7 +338,7 @@ addBtn.addEventListener("click", async () => {
     const res = await fetch(`${API_BASE}/api/jobs`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url, title, caption, at, post_type })
+      body: JSON.stringify({ url, title, caption, at, post_type, page_id: selectedPageId || null })
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Không thể thêm job");
@@ -244,7 +426,7 @@ scanTabBtn.addEventListener("click", async () => {
     const res = await fetch(`${API_BASE}/api/import-links`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ items: found })
+      body: JSON.stringify({ items: found, page_id: selectedPageId || null })
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Không thể chuyển sang Dashboard");
