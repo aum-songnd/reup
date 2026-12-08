@@ -1,7 +1,7 @@
 use crate::analyzer;
 use crate::config::{AppConfig, FacebookCredentials};
 use crate::db::{Database, NewJob};
-use crate::facebook::FacebookClient;
+use crate::facebook::{FacebookClient, FbPageItem};
 use crate::scheduler::{self, CancelMap, ProgressMap};
 use anyhow::Result;
 use axum::extract::{Path, Query, Request, State};
@@ -14,7 +14,7 @@ use chrono::{Local, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 pub struct AppState {
     pub cfg: AppConfig,
@@ -250,6 +250,8 @@ pub async fn serve(cfg: AppConfig, port: u16) -> Result<()> {
         .route("/api/pages", get(list_pages_handler).post(add_page_handler))
         .route("/api/pages/:id/default", post(set_default_page_handler))
         .route("/api/pages/:id/delete", post(delete_page_handler))
+        .route("/api/pages/:id/avatar", get(page_avatar_handler))
+        .route("/api/pages/:id/fb-posts", get(list_fb_posts_handler))
         .route("/api/analyze", post(analyze_handler))
         .route("/api/analyze-profile", post(analyze_profile_handler))
         .route("/api/import-links", post(create_import_links_handler))
@@ -300,8 +302,11 @@ fn add_cors_headers(headers: &mut axum::http::HeaderMap) {
     );
 }
 
-async fn index_handler() -> Html<&'static str> {
-    Html(include_str!("ui.html"))
+async fn index_handler() -> Html<String> {
+    let html = tokio::fs::read_to_string("src/ui.html")
+        .await
+        .unwrap_or_else(|_| include_str!("ui.html").to_string());
+    Html(html)
 }
 
 async fn status_handler(State(state): State<Arc<AppState>>) -> Json<StatusResponse> {
@@ -875,6 +880,60 @@ async fn list_pages_handler(
     ))
 }
 
+/// Đẩy thư mục dữ liệu (chứa `reup.db` và `logos/`) lên Google Drive trong nền nếu đã cấu hình `rclone`.
+fn spawn_drive_push(db_path: &std::path::Path) {
+    let data_dir = db_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("data"))
+        .to_path_buf();
+    let dest = std::env::var("RCLONE_DEST").unwrap_or_else(|_| "gdrive:fb-reup/data".to_string());
+
+    tokio::spawn(async move {
+        let Some(remote_name) = dest.split(':').next().filter(|s| !s.is_empty()) else {
+            return;
+        };
+
+        let mut list_cmd = tokio::process::Command::new("rclone");
+        list_cmd.arg("listremotes");
+        #[cfg(windows)]
+        list_cmd.creation_flags(0x0800_0000);
+        let Ok(list_out) = list_cmd.output().await else {
+            return;
+        };
+        if !list_out.status.success() {
+            return;
+        }
+        let target_remote = format!("{remote_name}:");
+        let remotes = String::from_utf8_lossy(&list_out.stdout);
+        if !remotes.lines().any(|line| line.trim() == target_remote) {
+            return;
+        }
+
+        let mut push_cmd = tokio::process::Command::new("rclone");
+        push_cmd
+            .arg("copy")
+            .arg(&data_dir)
+            .arg(&dest)
+            .args(["--exclude", "*.log", "--exclude", "*.pid"]);
+        #[cfg(windows)]
+        push_cmd.creation_flags(0x0800_0000);
+
+        match push_cmd.output().await {
+            Ok(out) if out.status.success() => {
+                info!("Đã tự động đồng bộ DB lên Google Drive ({dest}).");
+            }
+            Ok(out) => {
+                let err = String::from_utf8_lossy(&out.stderr);
+                warn!("Tự động đồng bộ DB lên Google Drive thất bại: {}", err.trim());
+            }
+            Err(e) => {
+                warn!("Không chạy được rclone để đồng bộ DB lên Google Drive: {e}");
+            }
+        }
+    });
+}
+
 async fn add_page_handler(
     State(state): State<Arc<AppState>>,
     Json(req): Json<AddPageRequest>,
@@ -889,6 +948,7 @@ async fn add_page_handler(
     state
         .db
         .upsert_page(&info.id, &info.name, &final_token, req.is_default)?;
+    spawn_drive_push(&state.cfg.db_path);
 
     Ok(Json(PageDto {
         id: info.id,
@@ -902,6 +962,7 @@ async fn set_default_page_handler(
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     if state.db.set_default_page(&id)? {
+        spawn_drive_push(&state.cfg.db_path);
         Ok(Json(serde_json::json!({ "message": "Đã đặt làm Fanpage mặc định." })))
     } else {
         Err(anyhow::anyhow!("Không tìm thấy Fanpage {id}").into())
@@ -913,10 +974,112 @@ async fn delete_page_handler(
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     if state.db.delete_page(&id)? {
+        spawn_drive_push(&state.cfg.db_path);
         Ok(Json(serde_json::json!({ "message": "Đã xóa Fanpage khỏi danh sách." })))
     } else {
         Err(anyhow::anyhow!("Không tìm thấy Fanpage {id}").into())
     }
+}
+
+async fn page_avatar_handler(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Response {
+    let page_id = id.trim();
+    if page_id.is_empty() || !page_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+
+    let base_dir = state
+        .cfg
+        .db_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("data"));
+    let avatar_path = base_dir.join("logos").join(format!("{page_id}.png"));
+
+    if !tokio::fs::try_exists(&avatar_path).await.unwrap_or(false) {
+        let token = state
+            .db
+            .get_page(page_id)
+            .ok()
+            .flatten()
+            .map(|p| p.access_token)
+            .or_else(|| {
+                FacebookCredentials::from_env()
+                    .ok()
+                    .filter(|c| c.page_id == page_id)
+                    .map(|c| c.access_token)
+            });
+
+        let Some(token) = token else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
+
+        if let Err(e) = FacebookClient::download_page_avatar(
+            &state.cfg.facebook.api_version,
+            page_id,
+            &token,
+            &state.cfg.video_process.ffmpeg_path,
+            &avatar_path,
+        )
+        .await
+        {
+            warn!("Không tải được avatar cho Page {page_id}: {e:#}");
+            return StatusCode::NOT_FOUND.into_response();
+        }
+    }
+
+    match tokio::fs::read(&avatar_path).await {
+        Ok(bytes) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "image/png"),
+                (header::CACHE_CONTROL, "public, max-age=3600"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct FbPostsQuery {
+    limit: Option<usize>,
+}
+
+async fn list_fb_posts_handler(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    Query(q): Query<FbPostsQuery>,
+) -> Result<Json<Vec<FbPageItem>>, ApiError> {
+    let page_id = id.trim();
+    if page_id.is_empty() {
+        return Err(anyhow::anyhow!("Thiếu Page ID").into());
+    }
+    let token = state
+        .db
+        .get_page(page_id)?
+        .map(|p| p.access_token)
+        .or_else(|| {
+            FacebookCredentials::from_env()
+                .ok()
+                .filter(|c| c.page_id == page_id)
+                .map(|c| c.access_token)
+        })
+        .ok_or_else(|| anyhow::anyhow!("Không tìm thấy Page {page_id} trong hệ thống"))?;
+
+    let client = FacebookClient::new(
+        FacebookCredentials {
+            page_id: page_id.to_string(),
+            access_token: token,
+        },
+        state.cfg.facebook.clone(),
+    );
+    let limit = q.limit.unwrap_or(25).clamp(1, 200);
+    let items = client.list_page_items(limit).await?;
+    Ok(Json(items))
 }
 
 async fn retry_handler(

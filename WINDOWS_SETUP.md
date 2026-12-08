@@ -156,6 +156,23 @@ Trong thư mục dự án đã có sẵn các file `.bat`:
 
 ---
 
+## Thêm Fanpage mới & tạo Token vĩnh viễn
+
+1. **Mở Meta Business Settings**:
+   - Xem danh sách Trang & Page ID: https://business.facebook.com/settings/pages
+   - Quản lý System Users (`reup-bot`) & tạo Token: https://business.facebook.com/settings/system-users
+   - Trang chủ Cài đặt doanh nghiệp: https://business.facebook.com/settings
+2. **Gán Page mới cho System User (`reup-bot`) & tạo Token**:
+   - Vào **Trang** để thêm Fanpage mới vào Business (nếu chưa có) và lấy **Page ID**.
+   - Vào **System Users** → chọn `reup-bot` → **Chỉ định tài sản (Assign Assets)** → **Trang (Pages)** → tích Page mới và bật **Toàn quyền kiểm soát**.
+   - Bấm **Tạo mã thông báo mới (Generate New Token)** → chọn App → thời hạn **Never (Không bao giờ hết hạn)** → tích `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`, `publish_video`.
+3. **Thêm vào FB Reup Studio**:
+   - Mở Web UI tại `http://127.0.0.1:3000` → mục **Quản lý nhiều Fanpage**.
+   - Dán **Page ID** và **Access Token** vừa tạo rồi lưu (dữ liệu sẽ tự lưu vào `data\reup.db`).
+   - Cuối ngày nhớ tắt bằng `stop.bat` (hoặc chạy `.\sync-drive.bat push`) để đẩy Page mới lên Google Drive cho máy Ubuntu dùng chung.
+
+---
+
 ## Kiểm tra & xử lý sự cố nhanh
 
 - **Xem log hoạt động của server & scheduler**:

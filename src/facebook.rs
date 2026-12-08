@@ -1,16 +1,28 @@
 use crate::config::{FacebookConfig, FacebookCredentials};
 use anyhow::{Context, Result};
+use chrono::{DateTime, Utc};
 use reqwest::multipart;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::Path;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 #[derive(Debug, Clone)]
 pub struct FacebookClient {
     http: reqwest::Client,
     creds: FacebookCredentials,
     cfg: FacebookConfig,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FbPageItem {
+    pub id: String,
+    pub kind: String,
+    pub status: String,
+    pub text: String,
+    pub time: Option<String>,
+    pub permalink_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -506,6 +518,291 @@ impl FacebookClient {
 
         Ok(start_data.video_id)
     }
+
+    /// Lấy danh sách Reels, Video và Bài viết (đã đăng & đang lên lịch) trực tiếp từ Facebook Graph API.
+    pub async fn list_page_items(&self, limit: usize) -> Result<Vec<FbPageItem>> {
+        let ver = &self.cfg.api_version;
+        let pid = &self.creds.page_id;
+        let tok = &self.creds.access_token;
+        let lim = limit.clamp(1, 200).to_string();
+
+        let reels_url = format!("https://graph.facebook.com/{ver}/{pid}/video_reels");
+        let sched_url = format!("https://graph.facebook.com/{ver}/{pid}/scheduled_posts");
+        let pub_url = format!("https://graph.facebook.com/{ver}/{pid}/published_posts");
+        let videos_url = format!("https://graph.facebook.com/{ver}/{pid}/videos");
+
+        let (reels_res, sched_res, pub_res, videos_res) = tokio::join!(
+            self.http
+                .get(&reels_url)
+                .query(&[
+                    ("fields", "id,description,created_time,permalink_url,status"),
+                    ("limit", &lim),
+                    ("access_token", tok),
+                ])
+                .send(),
+            self.http
+                .get(&sched_url)
+                .query(&[
+                    ("fields", "id,message,created_time,scheduled_publish_time,permalink_url"),
+                    ("limit", &lim),
+                    ("access_token", tok),
+                ])
+                .send(),
+            self.http
+                .get(&pub_url)
+                .query(&[
+                    ("fields", "id,message,created_time,permalink_url,attachments{media_type,type}"),
+                    ("limit", &lim),
+                    ("access_token", tok),
+                ])
+                .send(),
+            self.http
+                .get(&videos_url)
+                .query(&[
+                    ("fields", "id,title,description,created_time,permalink_url,published,scheduled_publish_time"),
+                    ("limit", &lim),
+                    ("access_token", tok),
+                ])
+                .send(),
+        );
+
+        let mut items: Vec<FbPageItem> = Vec::new();
+        let mut seen_ids: HashSet<String> = HashSet::new();
+        let mut seen_urls: HashSet<String> = HashSet::new();
+
+        if let Ok(resp) = reels_res {
+            if resp.status().is_success() {
+                if let Ok(val) = resp.json::<serde_json::Value>().await {
+                    if let Some(arr) = val.get("data").and_then(|d| d.as_array()) {
+                        for r in arr {
+                            let id = r.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                            if id.is_empty() {
+                                continue;
+                            }
+                            seen_ids.insert(id.clone());
+                            let pub_phase = r.get("status").and_then(|s| s.get("publishing_phase"));
+                            let pub_status = pub_phase
+                                .and_then(|p| p.get("publish_status"))
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("published");
+                            let status = match pub_status {
+                                "scheduled" => "Đang lên lịch".to_string(),
+                                "published" => "Đã đăng".to_string(),
+                                "draft" => "Bản nháp".to_string(),
+                                other => other.to_string(),
+                            };
+                            let sched_ts = pub_phase
+                                .and_then(|p| p.get("publish_time"))
+                                .and_then(parse_fb_time);
+                            let created = r.get("created_time").and_then(parse_fb_time);
+                            let permalink = r
+                                .get("permalink_url")
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string());
+                            if let Some(ref u) = permalink {
+                                seen_urls.insert(u.clone());
+                            }
+                            let text = r
+                                .get("description")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("(Không có mô tả)")
+                                .to_string();
+                            items.push(FbPageItem {
+                                id,
+                                kind: "Reels".to_string(),
+                                status,
+                                text,
+                                time: sched_ts.or(created),
+                                permalink_url: permalink,
+                            });
+                        }
+                    }
+                }
+            } else {
+                let st = resp.status();
+                let body = resp.text().await.unwrap_or_default();
+                warn!("video_reels lỗi ({st}): {body}");
+            }
+        }
+
+        if let Ok(resp) = sched_res {
+            if resp.status().is_success() {
+                if let Ok(val) = resp.json::<serde_json::Value>().await {
+                    if let Some(arr) = val.get("data").and_then(|d| d.as_array()) {
+                        for p in arr {
+                            let id = p.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                            if id.is_empty() || seen_ids.contains(&id) {
+                                continue;
+                            }
+                            let permalink = p
+                                .get("permalink_url")
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string());
+                            if let Some(ref u) = permalink {
+                                if seen_urls.contains(u) {
+                                    continue;
+                                }
+                                seen_urls.insert(u.clone());
+                            }
+                            seen_ids.insert(id.clone());
+                            let kind = match permalink.as_deref() {
+                                Some(u) if u.contains("/reel/") => "Reels",
+                                Some(u) if u.contains("/videos/") => "Video",
+                                _ => "Bài viết",
+                            };
+                            let text = p
+                                .get("message")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("(Không có nội dung)")
+                                .to_string();
+                            let time = p
+                                .get("scheduled_publish_time")
+                                .and_then(parse_fb_time)
+                                .or_else(|| p.get("created_time").and_then(parse_fb_time));
+                            items.push(FbPageItem {
+                                id,
+                                kind: kind.to_string(),
+                                status: "Đang lên lịch".to_string(),
+                                text,
+                                time,
+                                permalink_url: permalink,
+                            });
+                        }
+                    }
+                }
+            } else {
+                let st = resp.status();
+                let body = resp.text().await.unwrap_or_default();
+                warn!("scheduled_posts lỗi ({st}): {body}");
+            }
+        }
+
+        if let Ok(resp) = videos_res {
+            if resp.status().is_success() {
+                if let Ok(val) = resp.json::<serde_json::Value>().await {
+                    if let Some(arr) = val.get("data").and_then(|d| d.as_array()) {
+                        for v in arr {
+                            let id = v.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                            if id.is_empty() || seen_ids.contains(&id) {
+                                continue;
+                            }
+                            let permalink = v
+                                .get("permalink_url")
+                                .and_then(|x| x.as_str())
+                                .map(|s| {
+                                    if s.starts_with('/') {
+                                        format!("https://www.facebook.com{s}")
+                                    } else {
+                                        s.to_string()
+                                    }
+                                });
+                            if let Some(ref u) = permalink {
+                                if seen_urls.contains(u) || u.contains("/reel/") {
+                                    continue;
+                                }
+                                seen_urls.insert(u.clone());
+                            }
+                            seen_ids.insert(id.clone());
+                            let is_published = v.get("published").and_then(|x| x.as_bool()).unwrap_or(true);
+                            let sched_ts = v.get("scheduled_publish_time").and_then(parse_fb_time);
+                            let status = if !is_published && sched_ts.is_some() {
+                                "Đang lên lịch".to_string()
+                            } else if is_published {
+                                "Đã đăng".to_string()
+                            } else {
+                                "Bản nháp".to_string()
+                            };
+                            let text = v
+                                .get("description")
+                                .and_then(|x| x.as_str())
+                                .filter(|s| !s.trim().is_empty())
+                                .or_else(|| v.get("title").and_then(|x| x.as_str()))
+                                .unwrap_or("(Video)")
+                                .to_string();
+                            let time = sched_ts.or_else(|| v.get("created_time").and_then(parse_fb_time));
+                            items.push(FbPageItem {
+                                id,
+                                kind: "Video".to_string(),
+                                status,
+                                text,
+                                time,
+                                permalink_url: permalink,
+                            });
+                        }
+                    }
+                }
+            } else {
+                let st = resp.status();
+                let body = resp.text().await.unwrap_or_default();
+                warn!("videos lỗi ({st}): {body}");
+            }
+        }
+
+        if let Ok(resp) = pub_res {
+            if resp.status().is_success() {
+                if let Ok(val) = resp.json::<serde_json::Value>().await {
+                    if let Some(arr) = val.get("data").and_then(|d| d.as_array()) {
+                        for p in arr {
+                            let id = p.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                            if id.is_empty() || seen_ids.contains(&id) {
+                                continue;
+                            }
+                            let permalink = p
+                                .get("permalink_url")
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string());
+                            if let Some(ref u) = permalink {
+                                if seen_urls.contains(u) || u.contains("/reel/") {
+                                    continue;
+                                }
+                                seen_urls.insert(u.clone());
+                            }
+                            seen_ids.insert(id.clone());
+                            let media_type = p
+                                .get("attachments")
+                                .and_then(|a| a.get("data"))
+                                .and_then(|d| d.as_array())
+                                .and_then(|arr| arr.first())
+                                .and_then(|att| att.get("media_type"))
+                                .and_then(|v| v.as_str());
+                            let kind = match media_type {
+                                Some("video") => "Video",
+                                _ => "Bài viết",
+                            };
+                            let text = p
+                                .get("message")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("(Không có nội dung)")
+                                .to_string();
+                            let time = p.get("created_time").and_then(parse_fb_time);
+                            items.push(FbPageItem {
+                                id,
+                                kind: kind.to_string(),
+                                status: "Đã đăng".to_string(),
+                                text,
+                                time,
+                                permalink_url: permalink,
+                            });
+                        }
+                    }
+                }
+            } else {
+                let st = resp.status();
+                let body = resp.text().await.unwrap_or_default();
+                warn!("published_posts lỗi ({st}): {body}");
+            }
+        }
+
+        items.sort_by(|a, b| b.time.cmp(&a.time));
+        Ok(items)
+    }
+}
+
+fn parse_fb_time(val: &serde_json::Value) -> Option<String> {
+    if let Some(ts) = val.as_i64() {
+        return DateTime::<Utc>::from_timestamp(ts, 0).map(|dt| dt.to_rfc3339());
+    }
+    val.as_str().map(|s| s.to_string())
 }
 
 fn parse_offset(val: &serde_json::Value) -> Result<u64> {

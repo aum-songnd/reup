@@ -1,98 +1,123 @@
 <!DOCTYPE html>
 <html lang="vi">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Meta Business Suite — FB Reup Studio</title>
   <style>
     :root {
-      --bg: #f0f2f5;
+      --bg: #f4f6f9;
       --surface: #ffffff;
       --surface-2: #f7f8fa;
-      --border: #e4e6eb;
-      --text: #1c1e21;
-      --muted: #65676b;
-      --blue: #0866ff;
-      --blue-hover: #075ce5;
+      --border: #e5e7eb;
+      --text: #1c2b33;
+      --muted: #5d6c75;
+      --navy: #1c2b33;
+      --blue: #0a66c2;
+      --blue-hover: #0855a5;
       --blue-soft: #e7f3ff;
-      --green: #2e8b57;
-      --green-soft: #e6f4ea;
+      --green: #15803d;
+      --green-soft: #f0fdf4;
       --amber: #b45309;
-      --amber-soft: #fef3c7;
+      --amber-soft: #fffbeb;
       --red: #dc2626;
-      --red-soft: #fee2e2;
+      --red-soft: #fef2f2;
       --cyan: #0e7490;
-      --cyan-soft: #cffafe;
-      --shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+      --cyan-soft: #ecfeff;
+      --shadow: 0 1px 2px rgba(28, 43, 51, 0.05);
     }
-    * { box-sizing: border-box; }
+
+    * {
+      box-sizing: border-box;
+    }
+
     body {
       margin: 0;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      background: var(--bg);
+      background:
+        radial-gradient(circle at 12% 8%, rgba(219, 234, 254, 0.55) 0%, transparent 40%),
+        radial-gradient(circle at 92% 92%, rgba(209, 250, 229, 0.45) 0%, transparent 40%),
+        var(--bg);
       color: var(--text);
-      font-size: 14px;
+      font-size: 13.5px;
       line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
     }
+
     .layout {
       display: flex;
       min-height: 100vh;
     }
-    /* Sidebar */
+
+    /* Sidebar (Meta Business Settings style) */
     .sidebar {
-      width: 248px;
-      background: var(--surface);
+      flex: 0 0 15%;
+      width: 15%;
+      min-width: 0;
+      background: rgba(255, 255, 255, 0.86);
+      backdrop-filter: blur(8px);
       border-right: 1px solid var(--border);
-      padding: 16px 12px;
+      padding: 16px 10px;
       display: flex;
       flex-direction: column;
-      gap: 14px;
-      flex-shrink: 0;
+      gap: 12px;
       position: sticky;
       top: 0;
       height: 100vh;
+      overflow-y: auto;
     }
+
     .brand {
       display: flex;
       align-items: center;
       gap: 10px;
-      padding: 4px 8px;
+      padding: 2px 8px;
       font-weight: 700;
-      font-size: 16px;
-      color: var(--text);
+      font-size: 15px;
+      color: var(--navy);
     }
+
     .brand-logo {
-      width: 32px;
-      height: 32px;
-      border-radius: 8px;
-      background: linear-gradient(135deg, #0866ff, #00c6ff);
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      background: var(--blue);
       color: #fff;
       display: grid;
       place-items: center;
-      font-weight: 800;
-      font-size: 15px;
+      font-weight: 700;
+      font-size: 12px;
     }
+
     .page-card {
-      background: var(--surface-2);
+      background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 10px 12px;
+      border-radius: 8px;
+      padding: 10px;
       display: flex;
       align-items: center;
       gap: 10px;
     }
+
     .page-avatar {
-      width: 36px;
-      height: 36px;
+      width: 32px;
+      height: 32px;
       border-radius: 50%;
-      background: var(--blue);
+      background: var(--navy);
       color: #fff;
-      font-weight: 700;
+      font-weight: 600;
+      font-size: 12px;
       display: grid;
       place-items: center;
       flex-shrink: 0;
+      overflow: hidden;
     }
-    .page-meta { min-width: 0; }
+
+    .page-meta {
+      min-width: 0;
+    }
+
     .page-name {
       font-weight: 600;
       font-size: 13px;
@@ -100,56 +125,70 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
+
     .page-id {
       font-size: 11px;
       color: var(--muted);
+      font-variant-numeric: tabular-nums;
     }
+
     .nav {
       display: flex;
       flex-direction: column;
-      gap: 4px;
+      gap: 3px;
     }
+
     .nav-btn {
       display: flex;
       align-items: center;
       gap: 10px;
       width: 100%;
       text-align: left;
-      padding: 10px 12px;
+      padding: 9px 12px;
       border: none;
       border-radius: 8px;
       background: transparent;
       color: var(--text);
-      font-size: 14px;
+      font-size: 13px;
       font-weight: 500;
       cursor: pointer;
     }
-    .nav-btn:hover { background: var(--bg); }
+
+    .nav-btn:hover {
+      background: rgba(28, 43, 51, 0.06);
+    }
+
     .nav-btn.active {
-      background: var(--blue-soft);
-      color: var(--blue);
+      background: var(--navy);
+      color: #ffffff;
       font-weight: 600;
     }
+
     .sidebar-footer {
       margin-top: auto;
-      padding: 12px;
-      background: var(--surface-2);
+      padding: 10px 12px;
+      background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 10px;
-      font-size: 12px;
+      border-radius: 8px;
+      font-size: 11.5px;
       color: var(--muted);
     }
+
     .sidebar-footer strong {
       display: block;
       color: var(--text);
-      margin-bottom: 4px;
+      font-weight: 600;
+      margin-bottom: 3px;
     }
+
     /* Main */
     .main {
-      flex: 1;
+      flex: 1 1 85%;
+      width: 85%;
       min-width: 0;
-      padding: 20px 28px 48px;
+      padding: 22px 28px 48px;
     }
+
     .topbar {
       display: flex;
       flex-wrap: wrap;
@@ -158,152 +197,266 @@
       gap: 12px;
       margin-bottom: 18px;
     }
+
     .topbar h1 {
       margin: 0;
-      font-size: 20px;
+      font-size: 19px;
       font-weight: 700;
+      color: var(--navy);
     }
+
     .status-group {
       display: flex;
       flex-wrap: wrap;
       gap: 8px;
       align-items: center;
     }
+
     .pill {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      padding: 6px 12px;
-      border-radius: 999px;
+      padding: 5px 11px;
+      border-radius: 6px;
       font-size: 12px;
-      font-weight: 600;
+      font-weight: 500;
       background: var(--surface);
       border: 1px solid var(--border);
       color: var(--text);
     }
+
     .dot {
-      width: 8px;
-      height: 8px;
+      width: 7px;
+      height: 7px;
       border-radius: 50%;
-      background: #31a24c;
+      background: #22c55e;
     }
-    .dot.err { background: var(--red); }
-    .dot.warn { background: #f59e0b; }
+
+    .dot.err {
+      background: var(--red);
+    }
+
+    .dot.warn {
+      background: #f59e0b;
+    }
 
     /* Stats */
     .stats-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-      gap: 12px;
-      margin-bottom: 18px;
-    }
-    .stat-card {
+      grid-template-columns: repeat(4, 1fr);
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 14px 16px;
+      border-radius: 8px;
       box-shadow: var(--shadow);
+      margin-bottom: 16px;
+      overflow: hidden;
     }
-    .stat-label { font-size: 12px; color: var(--muted); font-weight: 500; }
-    .stat-val { font-size: 22px; font-weight: 700; margin-top: 4px; }
+
+    .stat-card {
+      background: transparent;
+      border: none;
+      border-right: 1px solid var(--border);
+      border-radius: 0;
+      padding: 13px 16px;
+    }
+
+    .stat-card:last-child {
+      border-right: none;
+    }
+
+    @media (max-width: 760px) {
+      .stats-grid {
+        grid-template-columns: repeat(2, 1fr);
+      }
+
+      .stat-card {
+        border-bottom: 1px solid var(--border);
+      }
+    }
+
+    .stat-label {
+      font-size: 12px;
+      color: var(--muted);
+      font-weight: 500;
+    }
+
+    .stat-val {
+      font-size: 21px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      margin-top: 2px;
+    }
 
     /* Cards */
     .card {
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 10px;
+      border-radius: 8px;
       padding: 18px 20px;
       box-shadow: var(--shadow);
-      margin-bottom: 18px;
+      margin-bottom: 16px;
     }
+
     .card-header {
       display: flex;
       flex-wrap: wrap;
       justify-content: space-between;
       align-items: center;
       gap: 10px;
-      margin-bottom: 14px;
+      margin-bottom: 16px;
     }
+
     .card-header h2 {
       margin: 0;
-      font-size: 16px;
-      font-weight: 700;
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
     }
+
     .composer-grid {
       display: grid;
       grid-template-columns: 1.35fr 1fr;
-      gap: 20px;
+      gap: 24px;
       align-items: start;
     }
+
     @media (max-width: 900px) {
-      .layout { flex-direction: column; }
-      .sidebar { width: 100%; height: auto; position: static; border-right: none; border-bottom: 1px solid var(--border); }
-      .composer-grid { grid-template-columns: 1fr; }
+      .layout {
+        flex-direction: column;
+      }
+
+      .sidebar {
+        flex: none;
+        width: 100%;
+        height: auto;
+        position: static;
+        border-right: none;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .main {
+        flex: none;
+        width: 100%;
+        padding: 18px 16px 40px;
+      }
+
+      .composer-grid {
+        grid-template-columns: 1fr;
+      }
     }
+
     .url-row {
       display: flex;
       gap: 8px;
       flex-wrap: wrap;
     }
-    input[type="text"], input[type="url"], input[type="datetime-local"], textarea, select {
+
+    input[type="text"],
+    input[type="url"],
+    input[type="number"],
+    input[type="datetime-local"],
+    textarea,
+    select {
       width: 100%;
       background: var(--surface);
-      border: 1px solid #ccd0d5;
+      border: 1px solid #e5e7eb;
       color: var(--text);
-      border-radius: 8px;
-      padding: 9px 12px;
-      font-size: 14px;
+      border-radius: 6px;
+      padding: 8px 11px;
+      font-size: 13.5px;
       font-family: inherit;
       outline: none;
+      transition: border-color 0.15s, box-shadow 0.15s;
     }
-    input:focus, textarea:focus, select:focus {
-      border-color: var(--blue);
-      box-shadow: 0 0 0 2px rgba(8, 102, 255, 0.15);
+
+    input:focus,
+    textarea:focus,
+    select:focus {
+      border-color: #111827;
+      box-shadow: 0 0 0 2px rgba(17, 24, 39, 0.08);
     }
-    .grow { flex: 1; min-width: 220px; }
+
+    .grow {
+      flex: 1;
+      min-width: 220px;
+    }
+
     label {
       display: block;
       font-size: 12px;
-      font-weight: 600;
+      font-weight: 500;
       color: var(--muted);
       margin: 12px 0 5px;
     }
+
     button {
       border: none;
-      border-radius: 8px;
-      padding: 9px 16px;
+      border-radius: 6px;
+      padding: 8px 14px;
       font-size: 13px;
-      font-weight: 600;
+      font-weight: 500;
+      font-family: inherit;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       gap: 6px;
-      transition: background 0.15s, opacity 0.15s;
+      transition: background 0.15s, opacity 0.15s, border-color 0.15s;
     }
-    button:disabled { opacity: 0.55; cursor: not-allowed; }
-    .btn-blue { background: var(--blue); color: #fff; }
-    .btn-blue:hover:not(:disabled) { background: var(--blue-hover); }
+
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .btn-blue {
+      background: var(--navy);
+      color: #fff;
+      border: none;
+    }
+
+    .btn-blue:hover:not(:disabled) {
+      background: #2c3e49;
+    }
+
     .btn-secondary {
-      background: #e4e6eb;
+      background: var(--surface);
       color: var(--text);
+      border: 1px solid #cbd2d9;
     }
-    .btn-secondary:hover:not(:disabled) { background: #d8dadf; }
-    .btn-sm { padding: 6px 10px; font-size: 12px; }
-    .btn-danger-soft {
-      background: var(--red-soft);
-      color: var(--red);
-      padding: 6px 10px;
+
+    .btn-secondary:hover:not(:disabled) {
+      background: var(--surface-2);
+    }
+
+    .btn-sm {
+      padding: 5px 10px;
       font-size: 12px;
     }
-    .btn-danger-soft:hover:not(:disabled) { background: #fecaca; }
+
+    .btn-danger-soft {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid #cbd2d9;
+      padding: 5px 10px;
+      font-size: 12px;
+    }
+
+    .btn-danger-soft:hover:not(:disabled) {
+      background: var(--surface-2);
+    }
 
     .form-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 10px;
     }
-    @media (max-width: 600px) { .form-grid { grid-template-columns: 1fr; } }
+
+    @media (max-width: 600px) {
+      .form-grid {
+        grid-template-columns: 1fr;
+      }
+    }
 
     /* Facebook Post Preview */
     .fb-preview {
@@ -312,6 +465,7 @@
       border-radius: 10px;
       padding: 14px;
     }
+
     .fb-preview-title {
       font-size: 12px;
       font-weight: 700;
@@ -319,24 +473,28 @@
       text-transform: uppercase;
       margin-bottom: 10px;
     }
+
     .fb-post {
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: 8px;
       padding: 12px;
     }
+
     .fb-post-head {
       display: flex;
       align-items: center;
       gap: 8px;
       margin-bottom: 8px;
     }
+
     .fb-post-caption {
       font-size: 13px;
       white-space: pre-wrap;
       margin-bottom: 10px;
       color: var(--text);
     }
+
     .fb-video-box {
       position: relative;
       background: #18191a;
@@ -351,26 +509,30 @@
       text-align: center;
       font-size: 12px;
     }
+
     .fb-video-box img {
       width: 100%;
       max-height: 280px;
       object-fit: cover;
       display: block;
     }
+
     .fb-video-overlay {
       padding: 14px;
       width: 100%;
     }
+
     .fb-video-box.has-thumb .fb-video-overlay {
       position: absolute;
       inset: 0;
-      background: linear-gradient(to top, rgba(0,0,0,0.82) 0%, rgba(0,0,0,0.25) 55%, rgba(0,0,0,0.15) 100%);
+      background: linear-gradient(to top, rgba(0, 0, 0, 0.82) 0%, rgba(0, 0, 0, 0.25) 55%, rgba(0, 0, 0, 0.15) 100%);
       display: flex;
       flex-direction: column;
       justify-content: flex-end;
       align-items: flex-start;
       text-align: left;
     }
+
     .fb-play-btn {
       position: absolute;
       top: 50%;
@@ -386,7 +548,11 @@
       display: none;
       place-items: center;
     }
-    .fb-video-box.has-thumb .fb-play-btn { display: grid; }
+
+    .fb-video-box.has-thumb .fb-play-btn {
+      display: grid;
+    }
+
     .fb-video-box strong {
       display: block;
       font-size: 13px;
@@ -397,23 +563,32 @@
     /* Tabs */
     .tabs {
       display: flex;
-      gap: 6px;
+      gap: 8px;
       flex-wrap: wrap;
+      align-items: center;
     }
+
     .tab {
-      padding: 6px 12px;
-      border-radius: 999px;
-      font-size: 12px;
-      font-weight: 600;
-      background: var(--bg);
+      padding: 6px 13px;
+      border-radius: 6px;
+      font-size: 12.5px;
+      font-weight: 500;
+      background: var(--surface);
       color: var(--muted);
-      border: 1px solid transparent;
+      border: 1px solid var(--border);
       cursor: pointer;
     }
+
+    .tab:hover {
+      color: var(--text);
+      background: var(--surface-2);
+    }
+
     .tab.active {
-      background: var(--blue-soft);
-      color: var(--blue);
-      border-color: rgba(8, 102, 255, 0.25);
+      background: var(--navy);
+      color: #ffffff;
+      font-weight: 600;
+      border-color: var(--navy);
     }
 
     /* Table */
@@ -422,18 +597,28 @@
       border-collapse: collapse;
       font-size: 13px;
     }
-    th, td {
+
+    th,
+    td {
       text-align: left;
-      padding: 12px 10px;
+      padding: 13px 10px;
       border-bottom: 1px solid var(--border);
       vertical-align: top;
     }
+
     th {
       color: var(--muted);
-      font-size: 12px;
+      font-size: 11px;
       font-weight: 600;
-      background: var(--surface-2);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      background: transparent;
     }
+
+    tbody tr:hover {
+      background: #fafafa;
+    }
+
     .badge {
       display: inline-block;
       padding: 3px 9px;
@@ -442,13 +627,43 @@
       font-weight: 700;
       text-transform: uppercase;
     }
-    .badge-pending { background: var(--amber-soft); color: var(--amber); }
-    .badge-downloading, .badge-uploading { background: var(--cyan-soft); color: var(--cyan); }
-    .badge-ready { background: var(--blue-soft); color: var(--blue); }
-    .badge-published { background: var(--green-soft); color: var(--green); }
-    .badge-scheduled_fb { background: #e0f2fe; color: #0369a1; }
-    .badge-failed { background: var(--red-soft); color: var(--red); }
-    .badge-cancelled { background: #e4e6eb; color: var(--muted); }
+
+    .badge-pending {
+      background: var(--amber-soft);
+      color: var(--amber);
+    }
+
+    .badge-downloading,
+    .badge-uploading {
+      background: var(--cyan-soft);
+      color: var(--cyan);
+    }
+
+    .badge-ready {
+      background: var(--blue-soft);
+      color: var(--blue);
+    }
+
+    .badge-published {
+      background: var(--green-soft);
+      color: var(--green);
+    }
+
+    .badge-scheduled_fb {
+      background: #e0f2fe;
+      color: #0369a1;
+    }
+
+    .badge-failed {
+      background: var(--red-soft);
+      color: var(--red);
+    }
+
+    .badge-cancelled {
+      background: #e4e6eb;
+      color: var(--muted);
+    }
+
     .type-tag {
       display: inline-block;
       margin-top: 4px;
@@ -460,8 +675,20 @@
       color: var(--muted);
       border: 1px solid var(--border);
     }
-    .subtext { font-size: 12px; color: var(--muted); margin-top: 3px; word-break: break-all; }
-    .errtext { font-size: 12px; color: var(--red); margin-top: 4px; }
+
+    .subtext {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 3px;
+      word-break: break-all;
+    }
+
+    .errtext {
+      font-size: 12px;
+      color: var(--red);
+      margin-top: 4px;
+    }
+
     .prog-wrap {
       margin-top: 6px;
       background: var(--bg);
@@ -470,6 +697,7 @@
       padding: 6px 8px;
       max-width: 340px;
     }
+
     .prog-bar-bg {
       height: 6px;
       background: #dfe3e8;
@@ -477,16 +705,35 @@
       overflow: hidden;
       margin-bottom: 4px;
     }
+
     .prog-bar-fill {
       height: 100%;
       background: var(--blue);
       border-radius: 999px;
       transition: width 0.3s ease;
     }
-    .prog-text { font-size: 11px; color: var(--cyan); font-weight: 600; }
-    .actions { display: flex; gap: 6px; flex-wrap: wrap; }
-    a { color: var(--blue); text-decoration: none; font-weight: 500; }
-    a:hover { text-decoration: underline; }
+
+    .prog-text {
+      font-size: 11px;
+      color: var(--cyan);
+      font-weight: 600;
+    }
+
+    .actions {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    a {
+      color: var(--blue);
+      text-decoration: none;
+      font-weight: 500;
+    }
+
+    a:hover {
+      text-decoration: underline;
+    }
 
     .toast {
       position: fixed;
@@ -497,46 +744,275 @@
       padding: 12px 16px;
       border-radius: 10px;
       font-size: 13px;
-      box-shadow: 0 8px 24px rgba(0,0,0,0.2);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
       display: none;
       z-index: 99;
       max-width: 360px;
     }
-    .toast.show { display: block; }
+
+    .toast.show {
+      display: block;
+    }
+
+    .profile-row {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .profile-thumb {
+      flex: 0 0 7%;
+      min-width: 64px;
+      max-width: 96px;
+      aspect-ratio: 16 / 10;
+      border-radius: 6px;
+      object-fit: cover;
+      background: #18191a;
+      display: block;
+    }
+
+    .profile-info {
+      flex: 1 1 62%;
+      min-width: 0;
+    }
+
+    .profile-title {
+      font-weight: 600;
+      color: var(--text);
+      font-size: 13px;
+      line-height: 1.35;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .profile-sched {
+      flex: 0 0 24%;
+      min-width: 160px;
+    }
+
+    @media (max-width: 760px) {
+      .profile-row {
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+
+      .profile-info {
+        flex: 1 1 65%;
+      }
+
+      .profile-sched {
+        flex: 1 1 100%;
+      }
+    }
+
+    /* Minimalist Custom Date-Time Picker */
+    .dtp-input {
+      cursor: pointer;
+      background: var(--surface);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .dtp-popover {
+      position: fixed;
+      z-index: 200;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      box-shadow: 0 12px 32px rgba(28, 43, 51, 0.14);
+      padding: 12px;
+      display: none;
+      width: 344px;
+      max-width: calc(100vw - 24px);
+      user-select: none;
+    }
+
+    .dtp-popover.open {
+      display: block;
+    }
+
+    .dtp-body {
+      display: grid;
+      grid-template-columns: 1fr 104px;
+      gap: 12px;
+    }
+
+    .dtp-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+    }
+
+    .dtp-month-label {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .dtp-nav-btn {
+      width: 26px;
+      height: 26px;
+      padding: 0;
+      border-radius: 6px;
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 12px;
+    }
+
+    .dtp-nav-btn:hover {
+      background: #e5e7eb;
+    }
+
+    .dtp-weekdays,
+    .dtp-days {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 2px;
+      text-align: center;
+    }
+
+    .dtp-weekdays span {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--muted);
+      padding: 4px 0;
+    }
+
+    .dtp-day {
+      height: 28px;
+      padding: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 500;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .dtp-day:hover {
+      background: var(--surface-2);
+    }
+
+    .dtp-day.muted {
+      color: #b0b7bf;
+    }
+
+    .dtp-day.today {
+      border: 1px solid #cbd2d9;
+    }
+
+    .dtp-day.selected {
+      background: var(--navy);
+      color: #fff;
+      font-weight: 600;
+      border: none;
+    }
+
+    .dtp-time {
+      border-left: 1px solid var(--border);
+      padding-left: 10px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+
+    .dtp-time-col {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      max-height: 204px;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+
+    .dtp-time-col::-webkit-scrollbar {
+      width: 4px;
+    }
+
+    .dtp-time-col::-webkit-scrollbar-thumb {
+      background: #d1d5db;
+      border-radius: 4px;
+    }
+
+    .dtp-time-title {
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--muted);
+      text-transform: uppercase;
+      text-align: center;
+      margin-bottom: 4px;
+    }
+
+    .dtp-time-opt {
+      padding: 4px 0;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 500;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .dtp-time-opt:hover {
+      background: var(--surface-2);
+    }
+
+    .dtp-time-opt.selected {
+      background: var(--navy);
+      color: #fff;
+      font-weight: 600;
+    }
+
+    .dtp-foot {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: 10px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+      gap: 6px;
+    }
   </style>
 </head>
+
 <body>
   <div class="layout">
     <aside class="sidebar">
-      <div class="brand">
-        <div class="brand-logo">M</div>
-        <span>Business Suite</span>
-      </div>
-
-      <div class="page-card" style="flex-direction:column; align-items:stretch; gap:8px;">
-        <div style="display:flex; align-items:center; gap:10px;">
-          <div class="page-avatar" id="pageAvatar">CG</div>
-          <div class="page-meta" style="flex:1;">
-            <div class="page-name"><a id="sidePageLink" href="#" target="_blank" rel="noopener noreferrer" style="color:inherit; text-decoration:none;" title="Mở Fanpage trên Facebook"><span id="sidePageName">Đang kết nối...</span> <span style="font-size:11px; color:var(--blue);">↗</span></a></div>
-            <div class="page-id" id="sidePageId">ID: ---</div>
+      <div class="page-card" style="flex-direction:column; align-items:stretch; gap:14px; padding:18px 14px;">
+        <div style="display:flex; flex-direction:column; align-items:center; text-align:center; gap:10px;">
+          <div class="page-avatar" id="pageAvatar" style="width:80px; height:80px; font-size:24px; border:2px solid var(--border);">CG</div>
+          <div class="page-meta" style="width:100%;">
+            <div class="page-name" style="font-size:16px; font-weight:700;"><a id="sidePageLink" href="#" target="_blank" rel="noopener noreferrer"
+                style="color:inherit; text-decoration:none;" title="Mở Fanpage trên Facebook"><span
+                  id="sidePageName">Đang kết nối...</span></a>
+            </div>
+            <div class="page-id" id="sidePageId" style="font-size:12.5px; margin-top:3px;">ID: ---</div>
           </div>
         </div>
-        <select id="activePageSelect" onchange="onPageSwitch()" style="font-size:12px; padding:6px 8px;"></select>
-        <div style="display:flex; gap:6px;">
-          <a id="openPageBtn" href="#" target="_blank" rel="noopener noreferrer" class="btn-secondary btn-sm" style="flex:1; text-align:center; text-decoration:none;">Mở Page ↗</a>
-          <button class="btn-secondary btn-sm" onclick="openPagesModal()" style="flex:1;">＋ Quản lý</button>
+        <select id="activePageSelect" onchange="onPageSwitch()" style="font-size:13.5px; padding:9px 10px;"></select>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <a id="openPageBtn" href="#" target="_blank" rel="noopener noreferrer" class="btn-secondary btn-sm"
+            style="flex:1; min-width:85px; text-align:center; text-decoration:none; padding:9px 12px; font-size:13px;">Mở Page</a>
+          <button class="btn-secondary btn-sm" onclick="openPagesModal()" style="flex:1; min-width:85px; padding:9px 12px; font-size:13px;">Quản lý</button>
         </div>
       </div>
 
       <nav class="nav">
         <button class="nav-btn active" onclick="switchComposerMode('single', this)">
-          <span>＋</span> Tạo bài đăng đơn lẻ
+          Tạo bài đăng đơn lẻ
         </button>
         <button class="nav-btn" onclick="switchComposerMode('profile', this)">
-          <span>📚</span> Quét Profile / Kênh
+          Quét Profile / Kênh
         </button>
         <button class="nav-btn" onclick="scrollToSection('plannerCard', this)">
-          <span>📅</span> Công cụ lập lịch (Planner)
+          Công cụ lập lịch (Planner)
+        </button>
+        <button class="nav-btn" id="navFbPosts" onclick="openFbPostsView(this)">
+          Bài trên Facebook
         </button>
       </nav>
 
@@ -550,20 +1026,9 @@
     <main class="main">
       <div class="topbar">
         <h1>Trình quản lý Reup Video</h1>
-        <div class="status-group">
-          <div class="pill">
-            <span class="dot warn" id="pageDot"></span>
-            <span id="pageText">Đang kiểm tra Fanpage...</span>
-          </div>
-          <div class="pill">
-            <span class="dot"></span>
-            <span>Scheduler: Đang chạy ngầm</span>
-          </div>
-          <button class="btn-secondary btn-sm" onclick="loadJobs()">Làm mới</button>
-        </div>
       </div>
 
-      <div class="stats-grid">
+      <div class="stats-grid" id="plannerStats" style="display:none;">
         <div class="stat-card">
           <div class="stat-label">Tổng số bài</div>
           <div class="stat-val" id="statTotal">0</div>
@@ -587,7 +1052,8 @@
           <h2>Tạo bài viết / Facebook Reels</h2>
           <div class="tabs">
             <button class="tab active" id="tabSingle" onclick="switchComposerMode('single')">1 Video đơn lẻ</button>
-            <button class="tab" id="tabProfile" onclick="switchComposerMode('profile')">Quét Profile / Kênh (Hàng loạt)</button>
+            <button class="tab" id="tabProfile" onclick="switchComposerMode('profile')">Quét Profile / Kênh (Hàng
+              loạt)</button>
           </div>
         </div>
 
@@ -628,7 +1094,7 @@
 
               <div id="customTimeWrap" style="display:none;">
                 <label for="customTimeInput">Chọn ngày &amp; giờ đăng</label>
-                <input id="customTimeInput" type="datetime-local" />
+                <input id="customTimeInput" class="dtp-input" type="text" placeholder="YYYY-MM-DD HH:mm" readonly onclick="openDtp(this)" />
               </div>
 
               <div style="margin-top:14px; display:flex; gap:8px;">
@@ -647,7 +1113,8 @@
                   <div style="font-size:11px;color:var(--muted);">Vừa xong · Công khai</div>
                 </div>
               </div>
-              <div class="fb-post-caption" id="prevCaption">Dán link và bấm "Phân tích link" để xem trước nội dung bài đăng...</div>
+              <div class="fb-post-caption" id="prevCaption">Dán link và bấm "Phân tích link" để xem trước nội dung bài
+                đăng...</div>
               <div class="fb-video-box" id="prevVideoBox">
                 <img id="prevThumb" style="display:none;" alt="Video banner" />
                 <div class="fb-play-btn">▶</div>
@@ -661,9 +1128,11 @@
         </div>
 
         <div id="profileModeWrap" style="display:none;">
-          <label for="profileUrlInput">Link Profile / Kênh / Playlist (TikTok @user, YouTube @kênh, Instagram @user...)</label>
+          <label for="profileUrlInput">Link Profile / Kênh / Playlist (TikTok @user, YouTube @kênh, Instagram
+            @user...)</label>
           <div class="url-row">
-            <input id="profileUrlInput" class="grow" type="url" placeholder="Ví dụ: https://www.tiktok.com/@username hoặc https://www.youtube.com/@kenh/shorts" />
+            <input id="profileUrlInput" class="grow" type="url"
+              placeholder="Ví dụ: https://www.tiktok.com/@username hoặc https://www.youtube.com/@kenh/shorts" />
             <select id="profileSort" style="width:175px;">
               <option value="latest">Mới nhất</option>
               <option value="top_views">Nhiều view nhất</option>
@@ -694,16 +1163,24 @@
               </div>
             </div>
 
-            <div id="profileList" style="max-height:380px; overflow-y:auto; border:1px solid var(--border); border-radius:8px; background:var(--surface-2);"></div>
-            <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px; padding:10px 12px; background:var(--surface-2); border:1px solid var(--border); border-radius:8px; font-size:12px;">
-              <strong>Hoặc tự rải giờ hàng loạt:</strong>
-              <span>Bắt đầu từ</span>
-              <input id="batchStartAt" type="datetime-local" style="width:190px; font-size:12px; padding:5px 8px;" />
-              <span>cách nhau</span>
-              <input id="batchGapHours" type="number" min="0.5" step="0.5" value="4" style="width:70px; font-size:12px; padding:5px 8px;" />
-              <span>tiếng</span>
-              <button class="btn-secondary btn-sm" onclick="applyBatchSchedule()">Áp dụng cho các video đã chọn</button>
-              <button class="btn-secondary btn-sm" onclick="clearBatchSchedule()">Đặt lại tự động</button>
+            <div id="profileList"
+              style="max-height:380px; overflow-y:auto; border:1px solid var(--border); border-radius:8px; background:var(--surface-2);">
+            </div>
+            <div
+              style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; margin-top:10px; padding:10px 14px; background:var(--surface-2); border:1px solid var(--border); border-radius:8px; font-size:12px;">
+              <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; flex:1 1 60%;">
+                <strong>Hoặc tự rải giờ hàng loạt:</strong>
+                <span>Bắt đầu từ</span>
+                <input id="batchStartAt" class="dtp-input" type="text" placeholder="YYYY-MM-DD HH:mm" readonly onclick="openDtp(this)" style="flex:1 1 160px; max-width:220px; font-size:12px; padding:6px 10px;" />
+                <span>cách nhau</span>
+                <input id="batchGapHours" type="number" min="0.5" step="0.5" value="4"
+                  style="width:72px; font-size:12px; padding:6px 8px;" />
+                <span>tiếng</span>
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button class="btn-secondary btn-sm" onclick="applyBatchSchedule()">Áp dụng cho các video đã chọn</button>
+                <button class="btn-secondary btn-sm" onclick="clearBatchSchedule()">Đặt lại tự động</button>
+              </div>
             </div>
           </div>
         </div>
@@ -711,14 +1188,23 @@
 
       <section class="card" id="plannerCard">
         <div class="card-header">
-          <h2>Công cụ lập lịch &amp; Nội dung</h2>
-          <div class="tabs">
+          <h2 id="plannerTitle">Công cụ lập lịch &amp; Nội dung</h2>
+          <div class="tabs" id="localTabs">
             <button class="tab active" onclick="setFilter('all', this)">Tất cả</button>
             <button class="tab" onclick="setFilter('pending', this)">Đang chờ</button>
             <button class="tab" onclick="setFilter('published', this)">Đã đăng</button>
             <button class="tab" onclick="setFilter('failed', this)">Bị lỗi</button>
-            <button class="btn-secondary btn-sm" onclick="retryAllFailed()">Thử lại tất cả lỗi</button>
+            <button class="btn-secondary btn-sm" style="margin-left:8px;" onclick="retryAllFailed()">Thử lại tất cả lỗi</button>
             <button class="btn-danger-soft" onclick="clearHistory()">Xóa lịch sử</button>
+          </div>
+          <div class="tabs" id="fbTabs" style="display:none;">
+            <span id="fbSummary" class="pill" style="margin-right:4px;">Tổng: 0 bài</span>
+            <button class="tab active" onclick="setFbFilter('all', this)">Tất cả</button>
+            <button class="tab" onclick="setFbFilter('reels', this)">Reels</button>
+            <button class="tab" onclick="setFbFilter('post', this)">Video / Bài viết</button>
+            <button class="tab" onclick="setFbFilter('scheduled', this)">Đang lên lịch</button>
+            <button class="tab" onclick="setFbFilter('published', this)">Đã đăng</button>
+            <button class="btn-secondary btn-sm" style="margin-left:8px;" onclick="loadFbPosts()">Làm mới</button>
           </div>
         </div>
 
@@ -735,15 +1221,21 @@
               </tr>
             </thead>
             <tbody id="jobsBody">
-              <tr><td colspan="6" style="color:var(--muted);">Đang tải dữ liệu...</td></tr>
+              <tr>
+                <td colspan="6" style="color:var(--muted);">Đang tải dữ liệu...</td>
+              </tr>
             </tbody>
           </table>
+        </div>
+        <div id="fbLoadMoreWrap" style="display:none; margin-top:14px; text-align:center;">
+          <button id="fbLoadMoreBtn" class="btn-secondary" onclick="loadMoreFbPosts()">Tải thêm 25 bài</button>
         </div>
       </section>
     </main>
   </div>
 
-  <div id="pagesModal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.45); z-index:100; place-items:center; padding:16px;">
+  <div id="pagesModal"
+    style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.45); z-index:100; place-items:center; padding:16px;">
     <div class="card" style="width:100%; max-width:560px; max-height:90vh; overflow-y:auto; margin:0;">
       <div class="card-header">
         <h2>Quản lý nhiều Fanpage</h2>
@@ -755,7 +1247,8 @@
       <div style="border-top:1px solid var(--border); padding-top:14px;">
         <h3 style="margin:0 0 8px; font-size:14px;">Thêm Fanpage mới</h3>
         <div style="font-size:12px; color:var(--muted); margin-bottom:8px;">
-          Nhập <strong>Page ID</strong> và <strong>Page Token</strong> (hoặc dán luôn <strong>System User Token</strong> nếu Page đã gán cho <code>reup-bot</code>).
+          Nhập <strong>Page ID</strong> và <strong>Page Token</strong> (hoặc dán luôn <strong>System User Token</strong>
+          nếu Page đã gán cho <code>reup-bot</code>).
         </div>
         <label for="newPageId">Facebook Page ID</label>
         <input id="newPageId" type="text" placeholder="Ví dụ: 123456789012345" />
@@ -769,6 +1262,7 @@
   </div>
 
   <div id="toast" class="toast"></div>
+  <div id="dtpPopover" class="dtp-popover"></div>
 
   <script>
     let currentPageId = "";
@@ -780,13 +1274,24 @@
     let profileVideos = [];
 
     function switchComposerMode(mode, navBtn) {
+      document.getElementById("composerCard").style.display = "block";
+      document.getElementById("plannerStats").style.display = "none";
+      document.getElementById("fbLoadMoreWrap").style.display = "none";
       document.getElementById("singleModeWrap").style.display = mode === "single" ? "grid" : "none";
       document.getElementById("profileModeWrap").style.display = mode === "profile" ? "block" : "none";
       document.getElementById("tabSingle").classList.toggle("active", mode === "single");
       document.getElementById("tabProfile").classList.toggle("active", mode === "profile");
-      if (navBtn) {
+      if (currentFilter === "fb") {
+        currentFilter = "all";
+        document.getElementById("plannerTitle").textContent = "Công cụ lập lịch & Nội dung";
+        document.getElementById("localTabs").style.display = "flex";
+        document.getElementById("fbTabs").style.display = "none";
+        renderJobs();
+      }
+      const targetNavBtn = navBtn || document.querySelectorAll(".nav .nav-btn")[mode === "single" ? 0 : 1];
+      if (targetNavBtn) {
         document.querySelectorAll(".nav-btn").forEach(b => b.classList.remove("active"));
-        navBtn.classList.add("active");
+        targetNavBtn.classList.add("active");
       }
       document.getElementById("composerCard").scrollIntoView({ behavior: "smooth" });
     }
@@ -864,7 +1369,7 @@
       profileVideos.forEach(v => {
         if (v.selected) {
           const d = new Date(currentMs - new Date().getTimezoneOffset() * 60000);
-          v.custom_at = d.toISOString().slice(0, 16);
+          v.custom_at = d.toISOString().slice(0, 16).replace("T", " ");
           currentMs += gapHours * 3600 * 1000;
         }
       });
@@ -889,8 +1394,8 @@
       const list = document.getElementById("profileList");
       list.innerHTML = profileVideos.map((v, idx) => {
         const thumbHtml = v.thumbnail
-          ? `<img src="/api/thumb?url=${encodeURIComponent(v.thumbnail)}" style="width:72px;height:48px;object-fit:cover;border-radius:6px;flex-shrink:0;background:#18191a;" />`
-          : `<div style="width:72px;height:48px;border-radius:6px;background:#18191a;color:#fff;display:grid;place-items:center;font-size:11px;flex-shrink:0;">VIDEO</div>`;
+          ? `<img src="/api/thumb?url=${encodeURIComponent(v.thumbnail)}" class="profile-thumb" />`
+          : `<div class="profile-thumb" style="color:#fff;display:grid;place-items:center;font-size:11px;">VIDEO</div>`;
         const views = formatCount(v.view_count);
         const likes = formatCount(v.like_count);
         const stats = [
@@ -901,16 +1406,16 @@
           ? `<span class="badge badge-published" style="margin-left:6px;font-size:10px;">ĐÃ CÓ TRÊN PAGE</span>`
           : "";
         return `
-          <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 12px;border-bottom:1px solid var(--border);background:${v.already_exists ? 'var(--surface-2)' : 'var(--surface)'};">
-            <input type="checkbox" ${v.selected ? "checked" : ""} onchange="toggleProfileItem(${idx})" style="width:16px;height:16px;flex-shrink:0;cursor:pointer;" />
+          <div class="profile-row" style="background:${v.already_exists ? 'var(--surface-2)' : 'var(--surface)'};">
+            <input type="checkbox" ${v.selected ? "checked" : ""} onchange="toggleProfileItem(${idx})" style="width:16px;height:16px;flex:0 0 16px;cursor:pointer;" />
             ${thumbHtml}
-            <div style="min-width:180px;flex:1;">
-              <div style="font-weight:600;color:var(--text);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(v.title)}${dupTag}</div>
-              <div style="font-size:11px;color:var(--muted);">${escapeHtml(v.platform)} · ${escapeHtml(v.uploader)} · ${escapeHtml(v.duration_text)}${stats ? ` · <strong style="color:var(--text);">${stats}</strong>` : ""}</div>
+            <div class="profile-info">
+              <div class="profile-title">${escapeHtml(v.title)}${dupTag}</div>
+              <div style="font-size:11.5px;color:var(--muted);margin-top:3px;">${escapeHtml(v.platform)} · ${escapeHtml(v.uploader)} · ${escapeHtml(v.duration_text)}${stats ? ` · <strong style="color:var(--text);">${stats}</strong>` : ""}</div>
             </div>
-            <div style="width:210px;flex-shrink:0;">
-              <div style="font-size:10px;color:var(--muted);margin-bottom:2px;">Giờ đăng riêng (để trống = tự xếp)</div>
-              <input type="datetime-local" value="${escapeHtml(v.custom_at || "")}" onchange="setProfileItemTime(${idx}, this.value)" style="font-size:11px;padding:5px 7px;" />
+            <div class="profile-sched">
+              <div style="font-size:10.5px;color:var(--muted);margin-bottom:3px;">Giờ đăng riêng (để trống = tự xếp)</div>
+              <input type="text" class="dtp-input" placeholder="YYYY-MM-DD HH:mm" readonly onclick="openDtp(this)" value="${escapeHtml((v.custom_at || "").replace("T", " "))}" onchange="setProfileItemTime(${idx}, this.value)" style="font-size:12px;padding:6px 9px;" />
             </div>
           </div>
         `;
@@ -970,14 +1475,136 @@
     function scrollToSection(id, btn) {
       document.querySelectorAll(".nav-btn").forEach(b => b.classList.remove("active"));
       if (btn) btn.classList.add("active");
+      if (id === "plannerCard") {
+        document.getElementById("composerCard").style.display = "none";
+        document.getElementById("plannerStats").style.display = "grid";
+        document.getElementById("fbLoadMoreWrap").style.display = "none";
+        currentFilter = "all";
+        document.getElementById("plannerTitle").textContent = "Công cụ lập lịch & Nội dung";
+        document.getElementById("localTabs").style.display = "flex";
+        document.getElementById("fbTabs").style.display = "none";
+        document.querySelectorAll("#localTabs .tab").forEach((t, i) => t.classList.toggle("active", i === 0));
+        loadJobs();
+      } else {
+        document.getElementById("composerCard").style.display = "block";
+        document.getElementById("plannerStats").style.display = "none";
+      }
       document.getElementById(id).scrollIntoView({ behavior: "smooth" });
+    }
+
+    let fbPostsFilter = "all";
+    let fbPostsLimit = 25;
+    function openFbPostsView(btn) {
+      document.querySelectorAll(".nav-btn").forEach(b => b.classList.remove("active"));
+      if (btn) btn.classList.add("active");
+      document.getElementById("composerCard").style.display = "none";
+      document.getElementById("plannerStats").style.display = "none";
+      currentFilter = "fb";
+      fbPostsFilter = "all";
+      fbPostsLimit = 25;
+      document.getElementById("plannerTitle").textContent = "Bài viết & Reels trên Facebook";
+      document.getElementById("localTabs").style.display = "none";
+      document.getElementById("fbTabs").style.display = "flex";
+      document.querySelectorAll("#fbTabs .tab").forEach((t, i) => t.classList.toggle("active", i === 0));
+      loadFbPosts();
+      document.getElementById("plannerCard").scrollIntoView({ behavior: "smooth" });
+    }
+
+    function setFbFilter(filter, btn) {
+      fbPostsFilter = filter;
+      document.querySelectorAll("#fbTabs .tab").forEach(t => t.classList.remove("active"));
+      if (btn) btn.classList.add("active");
+      renderFbPosts();
     }
 
     function setFilter(filter, btn) {
       currentFilter = filter;
-      document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+      document.querySelectorAll("#localTabs .tab").forEach(t => t.classList.remove("active"));
       if (btn) btn.classList.add("active");
       renderJobs();
+    }
+
+    let fbPostsCache = [];
+    async function loadFbPosts() {
+      const tbody = document.getElementById("jobsBody");
+      const moreWrap = document.getElementById("fbLoadMoreWrap");
+      const moreBtn = document.getElementById("fbLoadMoreBtn");
+      if (!currentPageId) {
+        tbody.innerHTML = `<tr><td colspan="6" style="color:var(--muted);">Chưa chọn Fanpage.</td></tr>`;
+        moreWrap.style.display = "none";
+        return;
+      }
+      if (!fbPostsCache.length) {
+        tbody.innerHTML = `<tr><td colspan="6" style="color:var(--muted);">Đang tải 25 bài mới nhất từ Facebook...</td></tr>`;
+      }
+      moreBtn.disabled = true;
+      moreBtn.textContent = "Đang tải thêm...";
+      try {
+        const res = await fetch(`/api/pages/${encodeURIComponent(currentPageId)}/fb-posts?limit=${fbPostsLimit}`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Không tải được dữ liệu từ Facebook");
+        fbPostsCache = data;
+        renderFbPosts();
+      } catch (e) {
+        tbody.innerHTML = `<tr><td colspan="6" class="errtext">Lỗi tải từ Facebook: ${escapeHtml(e.message)}</td></tr>`;
+        moreWrap.style.display = "none";
+      } finally {
+        moreBtn.disabled = false;
+        moreBtn.textContent = "Tải thêm 25 bài";
+      }
+    }
+
+    function loadMoreFbPosts() {
+      if (fbPostsLimit >= 200) {
+        showToast("Đã đạt giới hạn tối đa 200 bài.");
+        return;
+      }
+      fbPostsLimit += 25;
+      loadFbPosts();
+    }
+
+    function renderFbPosts() {
+      const tbody = document.getElementById("jobsBody");
+      const summary = document.getElementById("fbSummary");
+      const moreWrap = document.getElementById("fbLoadMoreWrap");
+      if (summary) {
+        const reelsCount = fbPostsCache.filter(x => x.kind === "Reels").length;
+        const postCount = fbPostsCache.filter(x => x.kind !== "Reels").length;
+        const schedCount = fbPostsCache.filter(x => x.status === "Đang lên lịch").length;
+        summary.textContent = `Tổng: ${fbPostsCache.length} bài (Reels: ${reelsCount} · Bài/Video: ${postCount} · Lên lịch: ${schedCount})`;
+      }
+      moreWrap.style.display = (currentFilter === "fb" && fbPostsCache.length > 0 && fbPostsLimit < 200) ? "block" : "none";
+
+      const list = fbPostsCache.filter(item => {
+        if (fbPostsFilter === "reels") return item.kind === "Reels";
+        if (fbPostsFilter === "post") return item.kind !== "Reels";
+        if (fbPostsFilter === "scheduled") return item.status === "Đang lên lịch";
+        if (fbPostsFilter === "published") return item.status === "Đã đăng";
+        return true;
+      });
+      if (!list.length) {
+        tbody.innerHTML = `<tr><td colspan="6" style="color:var(--muted);">Không tìm thấy bài viết / Reels nào trong mục này.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = list.map(item => {
+        const isSched = item.status === "Đang lên lịch";
+        const badgeCls = isSched ? "badge-scheduled_fb" : "badge-published";
+        const kindLabel = item.kind === "Reels" ? "REELS" : (item.kind === "Video" ? "VIDEO" : "BÀI VIẾT");
+        const timeStr = item.time ? new Date(item.time).toLocaleString("vi-VN") : "—";
+        const link = item.permalink_url
+          ? `<a href="${escapeHtml(item.permalink_url)}" target="_blank" rel="noopener noreferrer" class="btn-secondary btn-sm" style="text-decoration:none;">Xem trên FB</a>`
+          : `<span class="subtext">ID: ${escapeHtml(item.id)}</span>`;
+        return `
+          <tr>
+            <td><span class="subtext">${escapeHtml(item.id)}</span></td>
+            <td><span class="badge ${badgeCls}">${escapeHtml(item.status)}</span></td>
+            <td><strong>Facebook</strong><div><span class="type-tag">${kindLabel}</span></div></td>
+            <td><div style="max-width:420px;white-space:pre-wrap;">${escapeHtml(item.text)}</div></td>
+            <td>${escapeHtml(timeStr)}</td>
+            <td><div class="actions">${link}</div></td>
+          </tr>
+        `;
+      }).join("");
     }
 
     function toggleCustomTime() {
@@ -989,7 +1616,7 @@
         if (!input.value) {
           const now = new Date();
           now.setMinutes(now.getMinutes() + 10 - now.getTimezoneOffset());
-          input.value = now.toISOString().slice(0, 16);
+          input.value = now.toISOString().slice(0, 16).replace("T", " ");
         }
       }
       document.getElementById("addJobBtn").textContent = mode === "now" ? "Đăng ngay lập tức" : "Lên lịch đăng";
@@ -1026,6 +1653,25 @@
       }
     }
 
+    function setAvatarEl(elId, pageId, initials) {
+      const el = document.getElementById(elId);
+      if (!el) return;
+      const fallback = initials || "FB";
+      if (!pageId) {
+        el.textContent = fallback;
+        return;
+      }
+      const img = document.createElement("img");
+      img.src = `/api/pages/${encodeURIComponent(pageId)}/avatar`;
+      img.alt = fallback;
+      img.style.cssText = "width:100%;height:100%;object-fit:cover;display:block;";
+      img.onerror = () => {
+        el.textContent = fallback;
+      };
+      el.innerHTML = "";
+      el.appendChild(img);
+    }
+
     function syncActivePageUI() {
       const page = allPages.find(p => p.id === currentPageId) || allPages[0];
       if (!page) return;
@@ -1035,16 +1681,23 @@
       document.getElementById("openPageBtn").href = pageUrl;
       document.getElementById("sidePageId").textContent = `ID: ${page.id}`;
       document.getElementById("prevPageName").textContent = page.name;
-      document.getElementById("pageText").textContent = `Đang chọn: ${page.name}`;
+      const pageTextEl = document.getElementById("pageText");
+      if (pageTextEl) pageTextEl.textContent = `Đang chọn: ${page.name}`;
       const initials = page.name.split(" ").slice(0, 2).map(w => w[0]).join("").toUpperCase();
-      document.getElementById("pageAvatar").textContent = initials || "FB";
-      document.getElementById("prevAvatar").textContent = initials || "FB";
+      setAvatarEl("pageAvatar", page.id, initials);
+      setAvatarEl("prevAvatar", page.id, initials);
     }
 
     function onPageSwitch() {
       currentPageId = document.getElementById("activePageSelect").value;
       syncActivePageUI();
-      loadJobs();
+      if (currentFilter === "fb") {
+        fbPostsLimit = 25;
+        fbPostsCache = [];
+        loadFbPosts();
+      } else {
+        loadJobs();
+      }
     }
 
     function openPagesModal() {
@@ -1142,17 +1795,17 @@
         const text = document.getElementById("pageText");
         if (data.page_name) {
           currentPageId = data.page_id;
-          dot.className = "dot";
-          text.textContent = `Đã kết nối: ${data.page_name}`;
+          if (dot) dot.className = "dot";
+          if (text) text.textContent = `Đã kết nối: ${data.page_name}`;
           document.getElementById("sidePageName").textContent = data.page_name;
           document.getElementById("sidePageId").textContent = `ID: ${data.page_id}`;
           document.getElementById("prevPageName").textContent = data.page_name;
           const initials = data.page_name.split(" ").slice(0, 2).map(w => w[0]).join("").toUpperCase();
-          document.getElementById("pageAvatar").textContent = initials || "FB";
-          document.getElementById("prevAvatar").textContent = initials || "FB";
+          setAvatarEl("pageAvatar", data.page_id, initials);
+          setAvatarEl("prevAvatar", data.page_id, initials);
         } else {
-          dot.className = "dot err";
-          text.textContent = data.auth_error || "Lỗi kết nối Fanpage";
+          if (dot) dot.className = "dot err";
+          if (text) text.textContent = data.auth_error || "Lỗi kết nối Fanpage";
         }
       } catch (e) {
         console.error(e);
@@ -1267,6 +1920,7 @@
     }
 
     function renderJobs() {
+      if (currentFilter === "fb") return;
       const tbody = document.getElementById("jobsBody");
       const filtered = getActivePageJobs().filter(j => {
         if (currentFilter === "all") return true;
@@ -1444,6 +2098,202 @@
       }
     }
 
+    let dtpTarget = null;
+    let dtpState = { year: 2026, month: 0, day: 1, hour: 9, minute: 0 };
+
+    function pad2(n) {
+      return String(n).padStart(2, "0");
+    }
+
+    function parseDtpValue(val) {
+      const m = String(val || "").trim().match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/);
+      if (m) {
+        return {
+          year: Number(m[1]),
+          month: Number(m[2]) - 1,
+          day: Number(m[3]),
+          hour: Number(m[4]),
+          minute: Number(m[5]),
+        };
+      }
+      const now = new Date();
+      return {
+        year: now.getFullYear(),
+        month: now.getMonth(),
+        day: now.getDate(),
+        hour: now.getHours(),
+        minute: Math.floor(now.getMinutes() / 5) * 5,
+      };
+    }
+
+    function commitDtpValue() {
+      if (!dtpTarget) return;
+      const val = `${dtpState.year}-${pad2(dtpState.month + 1)}-${pad2(dtpState.day)} ${pad2(dtpState.hour)}:${pad2(dtpState.minute)}`;
+      dtpTarget.value = val;
+      dtpTarget.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+
+    function positionDtpPopover() {
+      const pop = document.getElementById("dtpPopover");
+      if (!dtpTarget || !pop.classList.contains("open")) return;
+      const rect = dtpTarget.getBoundingClientRect();
+      const popW = pop.offsetWidth || 344;
+      const popH = pop.offsetHeight || 290;
+      let left = Math.min(rect.left, window.innerWidth - popW - 12);
+      left = Math.max(12, left);
+      let top = rect.bottom + 6;
+      if (top + popH > window.innerHeight - 12 && rect.top - popH - 6 > 12) {
+        top = rect.top - popH - 6;
+      }
+      pop.style.left = `${left}px`;
+      pop.style.top = `${top}px`;
+    }
+
+    function openDtp(inputEl) {
+      dtpTarget = inputEl;
+      dtpState = parseDtpValue(inputEl.value);
+      const pop = document.getElementById("dtpPopover");
+      pop.classList.add("open");
+      renderDtp();
+      positionDtpPopover();
+    }
+
+    function closeDtp() {
+      document.getElementById("dtpPopover").classList.remove("open");
+      dtpTarget = null;
+    }
+
+    function changeDtpMonth(delta) {
+      const d = new Date(dtpState.year, dtpState.month + delta, 1);
+      dtpState.year = d.getFullYear();
+      dtpState.month = d.getMonth();
+      const maxDay = new Date(dtpState.year, dtpState.month + 1, 0).getDate();
+      if (dtpState.day > maxDay) dtpState.day = maxDay;
+      renderDtp();
+    }
+
+    function pickDtpDay(year, month, day) {
+      dtpState.year = year;
+      dtpState.month = month;
+      dtpState.day = day;
+      commitDtpValue();
+      renderDtp();
+    }
+
+    function pickDtpHour(h) {
+      dtpState.hour = h;
+      commitDtpValue();
+      renderDtp();
+    }
+
+    function pickDtpMinute(m) {
+      dtpState.minute = m;
+      commitDtpValue();
+      renderDtp();
+    }
+
+    function setDtpToday() {
+      const now = new Date();
+      dtpState.year = now.getFullYear();
+      dtpState.month = now.getMonth();
+      dtpState.day = now.getDate();
+      commitDtpValue();
+      renderDtp();
+    }
+
+    function clearDtp() {
+      if (dtpTarget) {
+        dtpTarget.value = "";
+        dtpTarget.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      closeDtp();
+    }
+
+    function renderDtp() {
+      const pop = document.getElementById("dtpPopover");
+      const { year, month, day, hour, minute } = dtpState;
+      const firstDow = (new Date(year, month, 1).getDay() + 6) % 7; // Mon=0..Sun=6
+      const daysInMonth = new Date(year, month + 1, 0).getDate();
+      const prevDays = new Date(year, month, 0).getDate();
+      const today = new Date();
+
+      let cells = "";
+      for (let i = firstDow - 1; i >= 0; i--) {
+        const d = prevDays - i;
+        const prevDate = new Date(year, month - 1, d);
+        cells += `<button type="button" class="dtp-day muted" onclick="pickDtpDay(${prevDate.getFullYear()}, ${prevDate.getMonth()}, ${d})">${d}</button>`;
+      }
+      for (let d = 1; d <= daysInMonth; d++) {
+        const isToday = today.getFullYear() === year && today.getMonth() === month && today.getDate() === d;
+        const isSel = d === day;
+        cells += `<button type="button" class="dtp-day ${isToday ? "today" : ""} ${isSel ? "selected" : ""}" onclick="pickDtpDay(${year}, ${month}, ${d})">${d}</button>`;
+      }
+      const totalCells = firstDow + daysInMonth;
+      const trailing = (7 - (totalCells % 7)) % 7;
+      for (let d = 1; d <= trailing; d++) {
+        const nextDate = new Date(year, month + 1, d);
+        cells += `<button type="button" class="dtp-day muted" onclick="pickDtpDay(${nextDate.getFullYear()}, ${nextDate.getMonth()}, ${d})">${d}</button>`;
+      }
+
+      let hoursHtml = "";
+      for (let h = 0; h < 24; h++) {
+        hoursHtml += `<button type="button" class="dtp-time-opt ${h === hour ? "selected" : ""}" onclick="pickDtpHour(${h})">${pad2(h)}</button>`;
+      }
+      let minsHtml = "";
+      for (let m = 0; m < 60; m += 5) {
+        minsHtml += `<button type="button" class="dtp-time-opt ${m === minute ? "selected" : ""}" onclick="pickDtpMinute(${m})">${pad2(m)}</button>`;
+      }
+      if (minute % 5 !== 0) {
+        minsHtml = `<button type="button" class="dtp-time-opt selected" onclick="pickDtpMinute(${minute})">${pad2(minute)}</button>` + minsHtml;
+      }
+
+      pop.innerHTML = `
+        <div class="dtp-body">
+          <div>
+            <div class="dtp-head">
+              <button type="button" class="dtp-nav-btn" onclick="changeDtpMonth(-1)">‹</button>
+              <span class="dtp-month-label">Tháng ${month + 1}, ${year}</span>
+              <button type="button" class="dtp-nav-btn" onclick="changeDtpMonth(1)">›</button>
+            </div>
+            <div class="dtp-weekdays">
+              <span>T2</span><span>T3</span><span>T4</span><span>T5</span><span>T6</span><span>T7</span><span>CN</span>
+            </div>
+            <div class="dtp-days">${cells}</div>
+          </div>
+          <div class="dtp-time">
+            <div>
+              <div class="dtp-time-title">Giờ</div>
+              <div class="dtp-time-col" id="dtpHoursCol">${hoursHtml}</div>
+            </div>
+            <div>
+              <div class="dtp-time-title">Phút</div>
+              <div class="dtp-time-col" id="dtpMinsCol">${minsHtml}</div>
+            </div>
+          </div>
+        </div>
+        <div class="dtp-foot">
+          <button type="button" class="btn-secondary btn-sm" onclick="clearDtp()">Xóa</button>
+          <div style="display:flex; gap:6px;">
+            <button type="button" class="btn-secondary btn-sm" onclick="setDtpToday()">Hôm nay</button>
+            <button type="button" class="btn-blue btn-sm" onclick="closeDtp()">Xong</button>
+          </div>
+        </div>
+      `;
+      const selH = pop.querySelector("#dtpHoursCol .selected");
+      const selM = pop.querySelector("#dtpMinsCol .selected");
+      if (selH) selH.scrollIntoView({ block: "nearest" });
+      if (selM) selM.scrollIntoView({ block: "nearest" });
+    }
+
+    document.addEventListener("mousedown", (e) => {
+      const pop = document.getElementById("dtpPopover");
+      if (!pop.classList.contains("open")) return;
+      if (!pop.contains(e.target) && e.target !== dtpTarget) {
+        closeDtp();
+      }
+    });
+    window.addEventListener("resize", positionDtpPopover);
+
     loadStatus().then(loadPages).then(() => {
       loadJobs();
       checkImportedBatch();
@@ -1451,4 +2301,5 @@
     setInterval(loadJobs, 1500);
   </script>
 </body>
+
 </html>
