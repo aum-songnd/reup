@@ -1059,7 +1059,7 @@
 
         <div class="composer-grid" id="singleModeWrap">
           <div>
-            <label for="urlInput">Link video nguồn (TikTok, YouTube, Instagram, Facebook)</label>
+            <label for="urlInput">Link video nguồn (TikTok, Douyin, YouTube, Instagram, Facebook)</label>
             <div class="url-row">
               <input id="urlInput" class="grow" type="url" placeholder="Dán link video vào đây..." />
               <button id="analyzeBtn" class="btn-blue" onclick="analyzeUrl()">Phân tích link</button>
@@ -1120,7 +1120,7 @@
                 <div class="fb-play-btn">▶</div>
                 <div class="fb-video-overlay">
                   <strong id="prevTitle">Chưa có video</strong>
-                  <span id="prevMeta">Hỗ trợ TikTok, Instagram, YouTube, Facebook</span>
+                  <span id="prevMeta">Hỗ trợ TikTok, Douyin, Instagram, YouTube, Facebook</span>
                 </div>
               </div>
             </div>
@@ -1129,7 +1129,7 @@
 
         <div id="profileModeWrap" style="display:none;">
           <label for="profileUrlInput">Link Profile / Kênh / Playlist (TikTok @user, YouTube @kênh, Instagram
-            @user...)</label>
+            @user; Douyin/FB Reels dùng Extension)</label>
           <div class="url-row">
             <input id="profileUrlInput" class="grow" type="url"
               placeholder="Ví dụ: https://www.tiktok.com/@username hoặc https://www.youtube.com/@kenh/shorts" />
@@ -1269,7 +1269,7 @@
     let allPages = [];
     let allJobs = [];
     let currentFilter = "all";
-    let analyzedMetaText = "Hỗ trợ TikTok, Instagram, YouTube, Facebook";
+    let analyzedMetaText = "Hỗ trợ TikTok, Douyin, Instagram, YouTube, Facebook";
 
     let profileVideos = [];
 
@@ -2294,9 +2294,25 @@
     });
     window.addEventListener("resize", positionDtpPopover);
 
+    async function checkAnalyzeUrlParam() {
+      const params = new URLSearchParams(window.location.search);
+      const analyzeTarget = params.get("analyze_url");
+      if (!analyzeTarget) return;
+      const targetPage = params.get("page_id");
+      window.history.replaceState({}, "", "/");
+      if (targetPage && allPages.some(p => p.id === targetPage)) {
+        document.getElementById("activePageSelect").value = targetPage;
+        onPageSwitch();
+      }
+      switchComposerMode("single");
+      document.getElementById("urlInput").value = analyzeTarget;
+      await analyzeUrl();
+    }
+
     loadStatus().then(loadPages).then(() => {
       loadJobs();
       checkImportedBatch();
+      checkAnalyzeUrlParam();
     });
     setInterval(loadJobs, 1500);
   </script>

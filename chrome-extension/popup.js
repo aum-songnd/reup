@@ -233,6 +233,119 @@ schedMode.addEventListener("change", () => {
   }
 });
 
+async function extractAndCacheDouyinFromTab(url) {
+  if (!url.toLowerCase().includes("douyin.com")) return false;
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab || !tab.id || !tab.url || !tab.url.includes("douyin.com")) return false;
+
+    const modalMatch = url.match(/modal_id=(\d+)/);
+    const videoMatch = url.match(/\/video\/(\d+)/);
+    const awemeId = (modalMatch && modalMatch[1]) || (videoMatch && videoMatch[1]) || "";
+
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      world: "MAIN",
+      args: [awemeId],
+      func: async (targetId) => {
+        // 1. Thử gọi API nội bộ Douyin ngay trong ngữ cảnh trang (tự động có a_bogus)
+        if (targetId) {
+          try {
+            const apiUrl = `/aweme/v1/web/aweme/detail/?aweme_id=${encodeURIComponent(targetId)}&device_platform=webapp&aid=6383&channel=channel_pc_web&pc_client_type=1&version_code=290100&version_name=29.1.0`;
+            const r = await fetch(apiUrl, { credentials: "include" });
+            if (r.ok) {
+              const j = await r.json();
+              const d = j && j.aweme_detail;
+              if (d && d.video) {
+                const playList = (d.video.play_addr && d.video.play_addr.url_list)
+                  || (d.video.bit_rate && d.video.bit_rate[0] && d.video.bit_rate[0].play_addr && d.video.bit_rate[0].play_addr.url_list)
+                  || [];
+                const playUrl = playList.find(u => u && u.startsWith("http")) || "";
+                const coverList = (d.video.cover && d.video.cover.url_list) || [];
+                if (playUrl) {
+                  return {
+                    id: d.aweme_id || targetId,
+                    title: d.desc || "",
+                    uploader: (d.author && d.author.nickname) || "Douyin",
+                    duration_secs: d.video.duration ? d.video.duration / 1000 : null,
+                    width: d.video.width || null,
+                    height: d.video.height || null,
+                    thumbnail: coverList[0] || null,
+                    play_url: playUrl
+                  };
+                }
+              }
+            }
+          } catch (_) {}
+        }
+
+        // 2. Fallback: lấy trực tiếp từ thẻ <video> đang phát trên trang
+        const videos = Array.from(document.querySelectorAll("video"));
+        let bestVideo = videos.find(v => !v.paused && (v.currentSrc || v.src) && !(v.currentSrc || v.src).startsWith("blob:"))
+          || videos.find(v => (v.currentSrc || v.src) && !(v.currentSrc || v.src).startsWith("blob:"));
+        let playUrl = bestVideo ? (bestVideo.currentSrc || bestVideo.src) : "";
+        if (!playUrl) {
+          for (const v of videos) {
+            const srcEl = Array.from(v.querySelectorAll("source")).find(s => s.src && !s.src.startsWith("blob:"));
+            if (srcEl) { bestVideo = v; playUrl = srcEl.src; break; }
+          }
+        }
+        if (!playUrl) return null;
+
+        const titleEl = document.querySelector('[data-e2e="video-desc"], .video-info-detail h1, h1');
+        const authorEl = document.querySelector('[data-e2e="video-author-name"], .account-name');
+        return {
+          id: targetId || String(Date.now()),
+          title: (titleEl && titleEl.innerText ? titleEl.innerText.trim() : document.title.replace(/\s*-\s*抖音.*$/, "")),
+          uploader: authorEl && authorEl.innerText ? authorEl.innerText.trim().replace(/^@/, "") : "Douyin",
+          duration_secs: bestVideo && bestVideo.duration && isFinite(bestVideo.duration) ? bestVideo.duration : null,
+          width: bestVideo && bestVideo.videoWidth ? bestVideo.videoWidth : null,
+          height: bestVideo && bestVideo.videoHeight ? bestVideo.videoHeight : null,
+          thumbnail: (bestVideo && bestVideo.poster) || null,
+          play_url: playUrl
+        };
+      }
+    });
+
+    const extracted = results && results[0] && results[0].result;
+    if (!extracted || !extracted.play_url) return false;
+
+    const res = await fetch(`${API_BASE}/api/douyin/cache`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url, ...extracted })
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function syncDouyinCookies() {
+  if (!chrome.cookies || !chrome.cookies.getAll) return false;
+  try {
+    const cookies = await chrome.cookies.getAll({ domain: "douyin.com" });
+    if (!cookies || !cookies.length) return false;
+    const lines = ["# Netscape HTTP Cookie File"];
+    for (const c of cookies) {
+      const domain = c.domain.startsWith(".") ? c.domain : `.${c.domain}`;
+      const includeSub = domain.startsWith(".") ? "TRUE" : "FALSE";
+      const path = c.path || "/";
+      const secure = c.secure ? "TRUE" : "FALSE";
+      const expiry = c.expirationDate ? Math.floor(c.expirationDate) : 0;
+      lines.push(`${domain}\t${includeSub}\t${path}\t${secure}\t${expiry}\t${c.name}\t${c.value}`);
+    }
+    const res = await fetch(`${API_BASE}/api/cookies/douyin`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content: lines.join("\n") + "\n" })
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 async function init() {
   // Lấy URL tab đang mở
   try {
@@ -248,6 +361,7 @@ async function init() {
   try {
     const res = await fetch(`${API_BASE}/api/status`);
     const data = await res.json();
+    syncDouyinCookies();
     await loadPages();
     if (!allPages.length) {
       if (data.page_name) {
@@ -273,6 +387,10 @@ analyzeBtn.addEventListener("click", async () => {
   analyzeBtn.disabled = true;
   analyzeBtn.textContent = "Đang phân tích...";
   try {
+    if (url.toLowerCase().includes("douyin.com")) {
+      await syncDouyinCookies();
+      await extractAndCacheDouyinFromTab(url);
+    }
     const res = await fetch(`${API_BASE}/api/analyze`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -281,12 +399,11 @@ analyzeBtn.addEventListener("click", async () => {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Phân tích thất bại");
 
-    metaBox.textContent = `${data.platform} • ${data.uploader} • ${data.duration_text} • ${data.resolution_text} (${data.size_text})`;
-    metaBox.classList.add("active");
-    titleInput.value = data.title;
-    captionInput.value = data.suggested_caption;
-    postType.value = data.recommended_post_type || "auto";
-    previewBox.classList.add("active");
+    const dashUrl = new URL(API_BASE);
+    dashUrl.searchParams.set("analyze_url", url);
+    if (selectedPageId) dashUrl.searchParams.set("page_id", selectedPageId);
+    chrome.tabs.create({ url: dashUrl.toString() });
+    window.close();
   } catch (e) {
     showMsg(e.message, true);
   } finally {
@@ -303,6 +420,10 @@ quickNowBtn.addEventListener("click", async () => {
   quickNowBtn.disabled = true;
   quickNowBtn.textContent = "Đang gửi...";
   try {
+    if (url.toLowerCase().includes("douyin.com")) {
+      await syncDouyinCookies();
+      await extractAndCacheDouyinFromTab(url);
+    }
     const res = await fetch(`${API_BASE}/api/jobs`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -363,8 +484,14 @@ scanTabBtn.addEventListener("click", async () => {
       target: { tabId: tab.id },
       func: async () => {
         const map = new Map();
+        const isDouyin = location.hostname.includes("douyin.com");
         const collect = () => {
-          const root = document.querySelector('[role="main"]') || document;
+          const root = (isDouyin && (
+            document.querySelector('[data-e2e="user-post-list"]') ||
+            document.querySelector('[data-e2e="user-like-list"]') ||
+            document.querySelector('[data-e2e="scroll-list"]') ||
+            document.querySelector("main")
+          )) || document.querySelector('[role="main"]') || document;
           root.querySelectorAll("a[href]").forEach((a) => {
             const href = a.href || "";
             let clean = null;
@@ -374,6 +501,8 @@ scanTabBtn.addEventListener("click", async () => {
             const fbWatch = href.match(/https?:\/\/(?:www\.|m\.)?facebook\.com\/watch\/?\?v=(\d+)/);
             const igReel = href.match(/https?:\/\/(?:www\.)?instagram\.com\/(?:reel|reels|p)\/([A-Za-z0-9_-]+)/);
             const ttVideo = href.match(/https?:\/\/(?:www\.)?tiktok\.com\/@[^/]+\/video\/(\d+)/);
+            const dyVideo = href.match(/https?:\/\/(?:www\.)?(?:douyin\.com|iesdouyin\.com)\/(?:share\/)?video\/(\d+)/);
+            const dyModal = href.match(/https?:\/\/(?:www\.)?douyin\.com\/[^#]*[?&]modal_id=(\d+)/);
             const ytShort = href.match(/https?:\/\/(?:www\.)?youtube\.com\/shorts\/([A-Za-z0-9_-]+)/);
             const ytWatch = href.match(/https?:\/\/(?:www\.)?youtube\.com\/watch\?v=([A-Za-z0-9_-]+)/);
 
@@ -382,6 +511,8 @@ scanTabBtn.addEventListener("click", async () => {
             else if (fbWatch) clean = `https://www.facebook.com/watch/?v=${fbWatch[1]}`;
             else if (igReel) clean = `https://www.instagram.com/reel/${igReel[1]}/`;
             else if (ttVideo) clean = `https://www.tiktok.com/@user/video/${ttVideo[1]}`;
+            else if (dyVideo) clean = `https://www.douyin.com/video/${dyVideo[1]}`;
+            else if (dyModal) clean = `https://www.douyin.com/video/${dyModal[1]}`;
             else if (ytShort) clean = `https://www.youtube.com/shorts/${ytShort[1]}`;
             else if (ytWatch) clean = `https://www.youtube.com/watch?v=${ytWatch[1]}`;
 
@@ -421,6 +552,73 @@ scanTabBtn.addEventListener("click", async () => {
     const found = (results && results[0] && results[0].result) || [];
     if (!found.length) {
       throw new Error("Không tìm thấy link Reel/Video nào trên trang. Hãy cuộn trang xuống để tải thêm rồi thử lại.");
+    }
+
+    if (tab.url && tab.url.includes("douyin.com")) {
+      scanTabBtn.textContent = `Đang lấy link tải Douyin (${found.length} video)...`;
+      const douyinUrls = found.map((f) => f.url);
+      const resolveRes = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        world: "MAIN",
+        args: [douyinUrls],
+        func: async (urls) => {
+          const out = [];
+          const batchSize = 5;
+          for (let i = 0; i < urls.length; i += batchSize) {
+            const slice = urls.slice(i, i + batchSize);
+            const resolved = await Promise.all(
+              slice.map(async (u) => {
+                const m = u.match(/\/video\/(\d+)/);
+                if (!m) return null;
+                const id = m[1];
+                try {
+                  const apiUrl = `/aweme/v1/web/aweme/detail/?aweme_id=${encodeURIComponent(id)}&device_platform=webapp&aid=6383&channel=channel_pc_web&pc_client_type=1&version_code=290100&version_name=29.1.0`;
+                  const r = await fetch(apiUrl, { credentials: "include" });
+                  if (!r.ok) return null;
+                  const j = await r.json();
+                  const d = j && j.aweme_detail;
+                  if (!d || !d.video) return null;
+                  const playList = (d.video.play_addr && d.video.play_addr.url_list)
+                    || (d.video.bit_rate && d.video.bit_rate[0] && d.video.bit_rate[0].play_addr && d.video.bit_rate[0].play_addr.url_list)
+                    || [];
+                  const playUrl = playList.find((x) => x && x.startsWith("http")) || "";
+                  if (!playUrl) return null;
+                  const coverList = (d.video.cover && d.video.cover.url_list) || [];
+                  return {
+                    url: u,
+                    id: d.aweme_id || id,
+                    title: d.desc || "",
+                    uploader: (d.author && d.author.nickname) || "Douyin",
+                    duration_secs: d.video.duration ? d.video.duration / 1000 : null,
+                    width: d.video.width || null,
+                    height: d.video.height || null,
+                    thumbnail: coverList[0] || null,
+                    play_url: playUrl
+                  };
+                } catch (_) {
+                  return null;
+                }
+              })
+            );
+            for (const item of resolved) {
+              if (item) out.push(item);
+            }
+            if (i + batchSize < urls.length) {
+              await new Promise((r) => setTimeout(r, 120));
+            }
+          }
+          return out;
+        }
+      });
+
+      const resolvedItems = (resolveRes && resolveRes[0] && resolveRes[0].result) || [];
+      if (resolvedItems.length) {
+        await fetch(`${API_BASE}/api/douyin/cache-batch`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(resolvedItems)
+        });
+      }
     }
 
     const res = await fetch(`${API_BASE}/api/import-links`, {

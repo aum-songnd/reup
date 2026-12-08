@@ -1,6 +1,51 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{Mutex, OnceLock};
 use tokio::process::Command;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DouyinCachedItem {
+    pub meta: VideoMetadata,
+    pub play_url: String,
+}
+
+static DOUYIN_CACHE: OnceLock<Mutex<HashMap<String, DouyinCachedItem>>> = OnceLock::new();
+
+fn douyin_cache_file() -> &'static Path {
+    Path::new("data/douyin_cache.json")
+}
+
+fn with_douyin_cache<R>(f: impl FnOnce(&mut HashMap<String, DouyinCachedItem>) -> R) -> R {
+    let lock = DOUYIN_CACHE.get_or_init(|| {
+        let initial = std::fs::read_to_string(douyin_cache_file())
+            .ok()
+            .and_then(|s| serde_json::from_str::<HashMap<String, DouyinCachedItem>>(&s).ok())
+            .unwrap_or_default();
+        Mutex::new(initial)
+    });
+    let mut map = lock.lock().unwrap();
+    f(&mut map)
+}
+
+pub fn cache_douyin_item(url: &str, item: DouyinCachedItem) {
+    let key = normalize_source_url(url);
+    with_douyin_cache(|map| {
+        map.insert(key, item);
+        if let Some(parent) = douyin_cache_file().parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(json) = serde_json::to_string_pretty(map) {
+            let _ = std::fs::write(douyin_cache_file(), json);
+        }
+    });
+}
+
+pub fn get_cached_douyin_item(url: &str) -> Option<DouyinCachedItem> {
+    let key = normalize_source_url(url);
+    with_douyin_cache(|map| map.get(&key).cloned())
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VideoMetadata {
@@ -36,19 +81,57 @@ struct YtDlpRawJson {
     filesize: Option<u64>,
 }
 
-/// Phân tích link video (YouTube, TikTok, Facebook, Instagram...) bằng yt-dlp mà không tải file.
+/// Chuẩn hóa URL nguồn trước khi đưa cho yt-dlp (ví dụ: link Douyin dạng `?modal_id=...` -> `/video/<id>`).
+pub fn normalize_source_url(url: &str) -> String {
+    let trimmed = url.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains("douyin.com") {
+        if let Some(pos) = lower.find("modal_id=") {
+            let after = &trimmed[pos + "modal_id=".len()..];
+            let id: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if !id.is_empty() {
+                return format!("https://www.douyin.com/video/{id}");
+            }
+        }
+    }
+    trimmed.to_string()
+}
+
+pub(crate) fn effective_cookie_args(url: &str, cookie_args: &[String]) -> Vec<String> {
+    let lower = url.to_ascii_lowercase();
+    if lower.contains("tiktok.com") {
+        return Vec::new();
+    }
+    if cookie_args.is_empty() && (lower.contains("douyin.com") || lower.contains("iesdouyin.com")) {
+        let douyin_cookies = std::path::Path::new("data/douyin_cookies.txt");
+        if douyin_cookies.exists() {
+            return vec![
+                "--cookies".to_string(),
+                douyin_cookies.to_string_lossy().into_owned(),
+            ];
+        }
+    }
+    cookie_args.to_vec()
+}
+
+pub(crate) fn douyin_cookie_hint() -> &'static str {
+    "Douyin đang chặn yt-dlp (403). Hãy mở video Douyin đó trên Chrome rồi bấm nút 'Phân tích link' hoặc 'Reup ngay' ngay trong Extension 'FB Reup Studio' để lấy video trực tiếp từ trình duyệt!"
+}
+
+/// Phân tích link video (YouTube, TikTok, Douyin, Facebook, Instagram...) bằng yt-dlp mà không tải file.
 pub async fn analyze_url(
     yt_dlp_path: &str,
     cookie_args: &[String],
     url: &str,
 ) -> Result<VideoMetadata> {
-    let effective_cookies: &[String] = if url.to_ascii_lowercase().contains("tiktok.com") {
-        &[]
-    } else {
-        cookie_args
-    };
+    let normalized_url = normalize_source_url(url);
+    let url = normalized_url.as_str();
+    if let Some(cached) = get_cached_douyin_item(url) {
+        return Ok(cached.meta);
+    }
+    let effective_cookies = effective_cookie_args(url, cookie_args);
     let output = Command::new(yt_dlp_path)
-        .args(effective_cookies)
+        .args(&effective_cookies)
         .args([
             "--dump-single-json",
             "--no-playlist",
@@ -62,6 +145,12 @@ pub async fn analyze_url(
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
+        if stderr.contains("Fresh cookies")
+            || (url.to_ascii_lowercase().contains("douyin")
+                && (stderr.contains("403") || stderr.to_ascii_lowercase().contains("cookie")))
+        {
+            anyhow::bail!("{}", douyin_cookie_hint());
+        }
         anyhow::bail!("yt-dlp phân tích link thất bại: {}", stderr.trim());
     }
 
@@ -149,7 +238,7 @@ struct ThumbItem {
     url: Option<String>,
 }
 
-/// Quét danh sách video từ một Profile/Kênh/Playlist (TikTok, YouTube, Instagram, Facebook...).
+/// Quét danh sách video từ một Profile/Kênh/Playlist (TikTok, YouTube, Instagram, Facebook, Douyin...).
 /// Nếu `limit == 0`, sẽ quét tất cả video có thể lấy được.
 pub async fn analyze_profile(
     yt_dlp_path: &str,
@@ -157,8 +246,11 @@ pub async fn analyze_profile(
     url: &str,
     limit: usize,
 ) -> Result<Vec<PlaylistEntry>> {
+    let normalized_url = normalize_source_url(url);
+    let url = normalized_url.as_str();
+    let effective_cookies = effective_cookie_args(url, cookie_args);
     let mut cmd = Command::new(yt_dlp_path);
-    cmd.args(cookie_args).args([
+    cmd.args(&effective_cookies).args([
         "--flat-playlist",
         "--dump-single-json",
         "--no-warnings",
@@ -196,10 +288,22 @@ pub async fn analyze_profile(
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        if stderr.contains("Unsupported URL") && url.contains("facebook.com") {
+        let url_lower = url.to_ascii_lowercase();
+        if stderr.contains("Unsupported URL") && url_lower.contains("facebook.com") {
             anyhow::bail!(
                 "yt-dlp chưa hỗ trợ quét trực tiếp tab Reels/Profile của Facebook. Bạn hãy mở trang Facebook Reels đó trên Chrome, bấm icon Extension 'FB Reup Studio' → bấm 'Quét tất cả Reels/Video đang mở trên tab này' để lấy toàn bộ link nhé!"
             );
+        }
+        if stderr.contains("Unsupported URL") && url_lower.contains("douyin.com") {
+            anyhow::bail!(
+                "yt-dlp chưa hỗ trợ quét trực tiếp trang Profile/Kênh của Douyin. Bạn hãy mở trang Douyin đó trên Chrome, bấm icon Extension 'FB Reup Studio' → bấm 'Quét tất cả Reels/Video đang mở trên tab này' để lấy toàn bộ link nhé!"
+            );
+        }
+        if stderr.contains("Fresh cookies")
+            || (url_lower.contains("douyin")
+                && (stderr.contains("403") || stderr.to_ascii_lowercase().contains("cookie")))
+        {
+            anyhow::bail!("{}", douyin_cookie_hint());
         }
         anyhow::bail!("yt-dlp quét profile thất bại: {}", stderr.trim());
     }
@@ -297,5 +401,26 @@ pub fn format_duration(secs: Option<f64>) -> String {
             }
         }
         _ => "N/A".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_source_url;
+
+    #[test]
+    fn normalizes_douyin_modal_id_urls() {
+        assert_eq!(
+            normalize_source_url("https://www.douyin.com/user/MS4wLjABAAAA?modal_id=7400123456789012345"),
+            "https://www.douyin.com/video/7400123456789012345"
+        );
+        assert_eq!(
+            normalize_source_url("https://www.douyin.com/discover?foo=bar&modal_id=7400123456789012345&tab=1"),
+            "https://www.douyin.com/video/7400123456789012345"
+        );
+        assert_eq!(
+            normalize_source_url("https://v.douyin.com/iRNBho5R/"),
+            "https://v.douyin.com/iRNBho5R/"
+        );
     }
 }

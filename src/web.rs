@@ -254,6 +254,9 @@ pub async fn serve(cfg: AppConfig, port: u16) -> Result<()> {
         .route("/api/pages/:id/fb-posts", get(list_fb_posts_handler))
         .route("/api/analyze", post(analyze_handler))
         .route("/api/analyze-profile", post(analyze_profile_handler))
+        .route("/api/cookies/douyin", post(save_douyin_cookies_handler))
+        .route("/api/douyin/cache", post(cache_douyin_handler))
+        .route("/api/douyin/cache-batch", post(cache_douyin_batch_handler))
         .route("/api/import-links", post(create_import_links_handler))
         .route("/api/import-links/:id", get(get_import_links_handler))
         .route("/api/thumb", get(thumb_handler))
@@ -343,6 +346,111 @@ async fn status_handler(State(state): State<Arc<AppState>>) -> Json<StatusRespon
             slots,
         }),
     }
+}
+
+#[derive(Deserialize)]
+struct SaveCookiesRequest {
+    content: String,
+}
+
+async fn save_douyin_cookies_handler(
+    Json(req): Json<SaveCookiesRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if req.content.trim().is_empty() {
+        return Err(anyhow::anyhow!("Nội dung cookie trống").into());
+    }
+    let path = std::path::Path::new("data/douyin_cookies.txt");
+    if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent).await?;
+    }
+    tokio::fs::write(path, req.content.as_bytes()).await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct CacheDouyinRequest {
+    url: String,
+    id: Option<String>,
+    title: Option<String>,
+    uploader: Option<String>,
+    duration_secs: Option<f64>,
+    width: Option<u32>,
+    height: Option<u32>,
+    thumbnail: Option<String>,
+    play_url: String,
+}
+
+fn build_douyin_cached_item(req: CacheDouyinRequest) -> (String, analyzer::DouyinCachedItem) {
+    let normalized = analyzer::normalize_source_url(&req.url);
+    let width = req.width;
+    let height = req.height;
+    let is_vertical = match (width, height) {
+        (Some(w), Some(h)) => h >= w,
+        _ => true,
+    };
+    let id = req
+        .id
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| {
+            normalized
+                .rsplit('/')
+                .next()
+                .unwrap_or("douyin")
+                .to_string()
+        });
+    let meta = analyzer::VideoMetadata {
+        id,
+        title: req
+            .title
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "Douyin Video".to_string()),
+        description: None,
+        uploader: req
+            .uploader
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "Douyin".to_string()),
+        platform: "Douyin".to_string(),
+        duration_secs: req.duration_secs,
+        width,
+        height,
+        is_vertical,
+        thumbnail: req.thumbnail,
+        webpage_url: normalized.clone(),
+        filesize_approx: None,
+    };
+    (
+        normalized,
+        analyzer::DouyinCachedItem {
+            meta,
+            play_url: req.play_url,
+        },
+    )
+}
+
+async fn cache_douyin_handler(
+    Json(req): Json<CacheDouyinRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if req.play_url.trim().is_empty() {
+        return Err(anyhow::anyhow!("Thiếu play_url").into());
+    }
+    let (normalized, item) = build_douyin_cached_item(req);
+    analyzer::cache_douyin_item(&normalized, item);
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+async fn cache_douyin_batch_handler(
+    Json(reqs): Json<Vec<CacheDouyinRequest>>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let mut cached = 0usize;
+    for req in reqs {
+        if req.play_url.trim().is_empty() {
+            continue;
+        }
+        let (normalized, item) = build_douyin_cached_item(req);
+        analyzer::cache_douyin_item(&normalized, item);
+        cached += 1;
+    }
+    Ok(Json(serde_json::json!({ "ok": true, "cached": cached })))
 }
 
 async fn analyze_handler(
@@ -473,7 +581,7 @@ async fn create_job_handler(
     State(state): State<Arc<AppState>>,
     Json(req): Json<CreateJobRequest>,
 ) -> Result<Json<CreateJobResponse>, ApiError> {
-    let url = req.url.trim().to_string();
+    let url = analyzer::normalize_source_url(req.url.trim());
     if url.is_empty() {
         return Err(anyhow::anyhow!("URL không được để trống").into());
     }
@@ -654,7 +762,7 @@ async fn create_import_links_handler(
     };
 
     for (idx, entry) in raw_inputs.into_iter().enumerate() {
-        let u = entry.url.trim().to_string();
+        let u = analyzer::normalize_source_url(entry.url.trim());
         if !u.starts_with("http") {
             continue;
         }
@@ -669,42 +777,67 @@ async fn create_import_links_handler(
             skipped_duplicates += 1;
             continue;
         }
-        let platform = if u.contains("facebook.com") {
+        let u_lower = u.to_ascii_lowercase();
+        let platform = if u_lower.contains("facebook.com") {
             "Facebook"
-        } else if u.contains("instagram.com") {
+        } else if u_lower.contains("instagram.com") {
             "Instagram"
-        } else if u.contains("tiktok.com") {
+        } else if u_lower.contains("tiktok.com") {
             "TikTok"
-        } else if u.contains("youtube.com") || u.contains("youtu.be") {
+        } else if u_lower.contains("douyin.com") || u_lower.contains("iesdouyin.com") {
+            "Douyin"
+        } else if u_lower.contains("youtube.com") || u_lower.contains("youtu.be") {
             "Youtube"
         } else {
             "Video"
         }
         .to_string();
 
-        let short_id = u
-            .split('/')
-            .filter(|s| !s.is_empty())
-            .last()
-            .unwrap_or("video")
-            .to_string();
-        let title = entry
-            .title
+        let cached_dy = analyzer::get_cached_douyin_item(&u);
+        let short_id = cached_dy
+            .as_ref()
+            .map(|c| c.meta.id.clone())
+            .unwrap_or_else(|| {
+                u.split('/')
+                    .filter(|s| !s.is_empty())
+                    .last()
+                    .unwrap_or("video")
+                    .to_string()
+            });
+        let uploader = cached_dy
+            .as_ref()
+            .map(|c| c.meta.uploader.clone())
+            .unwrap_or_else(|| "Facebook/Web".to_string());
+        let duration_secs = cached_dy
+            .as_ref()
+            .and_then(|c| c.meta.duration_secs)
+            .or(Some(30.0));
+        let duration_text = cached_dy
+            .as_ref()
+            .map(|c| analyzer::format_duration(c.meta.duration_secs))
+            .unwrap_or_else(|| "N/A".to_string());
+        let title = cached_dy
+            .as_ref()
+            .map(|c| c.meta.title.clone())
             .filter(|t| !t.trim().is_empty())
+            .or_else(|| entry.title.filter(|t| !t.trim().is_empty()))
             .unwrap_or_else(|| format!("{platform} #{idx_plus} ({short_id})", idx_plus = idx + 1));
-        let caption = state.cfg.format_caption(&title, "Page", &platform, &u);
+        let thumbnail = entry
+            .thumbnail
+            .or_else(|| cached_dy.and_then(|c| c.meta.thumbnail));
+        let caption = state.cfg.format_caption(&title, &uploader, &platform, &u);
 
         items.push(ProfileVideoDto {
             id: short_id,
             title,
             url: u,
-            duration_secs: Some(30.0),
-            duration_text: "N/A".to_string(),
+            duration_secs,
+            duration_text,
             view_count: None,
             like_count: None,
-            uploader: "Facebook/Web".to_string(),
+            uploader,
             platform,
-            thumbnail: entry.thumbnail,
+            thumbnail,
             suggested_caption: caption,
             already_exists: false,
         });
@@ -780,6 +913,7 @@ async fn create_batch_handler(
         let plat_lower = item.platform.to_lowercase();
         let url_lower = item.url.to_lowercase();
         let likely_vertical = plat_lower.contains("tiktok")
+            || plat_lower.contains("douyin")
             || plat_lower.contains("instagram")
             || url_lower.contains("/shorts/")
             || url_lower.contains("/reel");

@@ -1,6 +1,6 @@
 # fb-reup
 
-Công cụ CLI viết bằng **Rust** giúp tự động phân tích link video (YouTube, TikTok, Facebook, Instagram...), tải về bằng `yt-dlp`, lưu hàng đợi vào SQLite và tự động lập lịch đăng lên **Facebook Fanpage** thông qua **Facebook Graph API** (Resumable Upload).
+Công cụ CLI & Web Dashboard viết bằng **Rust** giúp tự động phân tích link video (YouTube, TikTok, **Douyin**, Facebook, Instagram...), tải về bằng `yt-dlp` (hoặc tải MP4 trực tiếp cho Douyin), xử lý video qua `ffmpeg`, lưu hàng đợi vào SQLite và tự động lập lịch đăng lên **Facebook Fanpage** thông qua **Facebook Graph API** (Resumable Upload).
 
 ## 1. Yêu cầu hệ thống
 
@@ -37,7 +37,61 @@ Công cụ CLI viết bằng **Rust** giúp tự động phân tích link video 
 Xem hướng dẫn chi tiết tại [SYNC_DRIVE.md](SYNC_DRIVE.md) (đã tích hợp sẵn vào `start.sh` / `stop.sh` và `start.bat` / `stop.bat`).
 
 ### Chrome Extension
-Load thư mục `chrome-extension/` vào `chrome://extensions/` (bật **Developer mode** → **Load unpacked**).
+Load thư mục `chrome-extension/` vào `chrome://extensions/` (bật **Developer mode** → **Load unpacked**). Khi cập nhật code extension, bấm **Reload** trong `chrome://extensions/`.
+
+## 2.1. Lấy nguồn từ Douyin & Cấu hình `config.toml` trên Ubuntu
+
+Douyin chặn `yt-dlp` bằng `a_bogus` / 403 trên API web, nên luồng Douyin hoạt động kết hợp **Chrome Extension (`FB Reup Studio`) + Rust**:
+
+1. **Cách dùng hàng ngày (Ubuntu & Windows):**
+   - Mở video hoặc trang kênh Douyin (`douyin.com`) trên Chrome.
+   - Bấm icon extension **FB Reup Studio**:
+     - **Phân tích link**: tự động lấy metadata + link MP4 gốc trong ngữ cảnh tab Chrome, lưu vào `data/douyin_cache.json`, đồng thời mở thẳng Dashboard và tự điền/phân tích video đó.
+     - **Reup ngay**: lấy link MP4 gốc và đẩy thẳng vào hàng đợi tải/đăng ngay.
+     - **Quét tất cả Reels/Video đang mở trên tab này**: tự cuộn trang trong vùng danh sách video của kênh (`user-post-list` / `scroll-list`), gọi API nội bộ Douyin theo lô để cache sẵn link MP4 (`POST /api/douyin/cache-batch`), rồi mở Dashboard để chọn lịch đăng hàng loạt.
+   - Extension cũng tự động đồng bộ cookie Douyin từ Chrome về `data/douyin_cookies.txt` (`POST /api/cookies/douyin`) để `yt-dlp` dùng khi cần fallback.
+
+2. **Cấu hình `config.toml` khi cài trên Ubuntu:**
+   - Copy từ file mẫu (`cp config.example.toml config.toml`) và kiểm tra các mục sau:
+     ```toml
+     download_dir = "downloads"
+     db_path = "data/reup.db"
+     yt_dlp_path = "yt-dlp"
+
+     # Nếu dùng yt-dlp trực tiếp cho Instagram/Facebook/Douyin trên Ubuntu:
+     # cookies_from_browser = "chrome"
+     # Hoặc dùng file cookie do Extension tự đồng bộ:
+     # cookies_file = "data/douyin_cookies.txt"
+
+     [scheduler]
+     slots = ["00:00", "04:00", "08:00", "12:00", "16:00", "20:00"]
+     poll_interval_secs = 30
+     prefetch_downloads = true
+     cleanup_after_upload = true
+     concurrent_fragments = 8
+     max_concurrent_downloads = 3
+     schedule_on_facebook = true
+
+     [video_process]
+     enabled = true
+     ffmpeg_path = "ffmpeg"
+     ffprobe_path = "ffprobe"
+     strip_metadata = true
+     reencode = true
+     crf = 23
+     preset = "fast"
+     speed = 1.04
+     crop_percent = 2.0
+     blur_frame = true
+     blur_fg_scale = 0.92
+     logo_path = ""
+     use_page_avatar = true
+     logo_scale = 0.15
+     logo_position = "top-right"
+     logo_opacity = 0.85
+     logo_margin = 20
+     ```
+   - Trên Ubuntu, đảm bảo đã cài `yt-dlp`, `ffmpeg`, `ffprobe` trong `PATH` (`sudo apt install ffmpeg` và cài `yt-dlp` bản mới nhất), rồi chạy `cargo build --release` và `./start.sh`.
 
 ## 3. Build & Sử dụng (CLI)
 

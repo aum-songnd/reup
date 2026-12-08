@@ -231,6 +231,7 @@ async fn main() -> Result<()> {
                 let plat_lower = entry.platform.to_lowercase();
                 let url_lower = entry.url.to_lowercase();
                 let likely_vertical = plat_lower.contains("tiktok")
+                    || plat_lower.contains("douyin")
                     || plat_lower.contains("instagram")
                     || url_lower.contains("/shorts/")
                     || url_lower.contains("/reel");

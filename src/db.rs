@@ -770,6 +770,25 @@ pub fn normalize_video_key(url: &str) -> String {
             return format!("yt:{id}");
         }
     }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains("douyin.com") || lower.contains("iesdouyin.com") {
+        for marker in ["/video/", "/note/"] {
+            if let Some(pos) = lower.find(marker) {
+                let after = &trimmed[pos + marker.len()..];
+                let id: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+                if !id.is_empty() {
+                    return format!("dy:{id}");
+                }
+            }
+        }
+        if let Some(pos) = lower.find("modal_id=") {
+            let after = &trimmed[pos + "modal_id=".len()..];
+            let id: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if !id.is_empty() {
+                return format!("dy:{id}");
+            }
+        }
+    }
     if let Some(pos) = trimmed.find("/video/") {
         let after = &trimmed[pos + 7..];
         let id: String = after.chars().take_while(|c| *c != '?' && *c != '/' && *c != '#').collect();
@@ -805,4 +824,29 @@ pub fn normalize_video_key(url: &str) -> String {
         }
     }
     trimmed.split('?').next().unwrap_or(trimmed).trim_end_matches('/').to_lowercase()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_video_key;
+
+    #[test]
+    fn normalizes_douyin_video_keys() {
+        assert_eq!(
+            normalize_video_key("https://www.douyin.com/video/7400123456789012345?from=web"),
+            "dy:7400123456789012345"
+        );
+        assert_eq!(
+            normalize_video_key("https://www.douyin.com/user/MS4w?modal_id=7400123456789012345"),
+            "dy:7400123456789012345"
+        );
+        assert_eq!(
+            normalize_video_key("https://www.iesdouyin.com/share/video/7400123456789012345/"),
+            "dy:7400123456789012345"
+        );
+        assert_eq!(
+            normalize_video_key("https://www.tiktok.com/@user/video/7400123456789012345"),
+            "tt:7400123456789012345"
+        );
+    }
 }

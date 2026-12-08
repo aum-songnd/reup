@@ -5,9 +5,10 @@ db_path = "data/reup.db"
 # Đường dẫn tới binary yt-dlp (để mặc định "yt-dlp" nếu đã có trong PATH)
 yt_dlp_path = "yt-dlp"
 
-# Bỏ comment dòng dưới để yt-dlp dùng cookie từ trình duyệt (hữu ích khi tải Instagram/Facebook giới hạn đăng nhập)
+# Bỏ comment dòng dưới để yt-dlp dùng cookie từ trình duyệt (hữu ích khi tải Instagram/Facebook/Douyin)
+# Lưu ý: Douyin qua Chrome Extension sẽ tự đồng bộ vào data/douyin_cookies.txt và cache link MP4 vào data/douyin_cache.json
 # cookies_from_browser = "chrome"
-# cookies_file = "cookies.txt"
+# cookies_file = "data/douyin_cookies.txt"
 
 # Mẫu caption mặc định khi thêm video mới.
 # Các biến hỗ trợ: {title}, {uploader}, {platform}, {url}
@@ -34,3 +35,22 @@ concurrent_fragments = 8
 max_concurrent_downloads = 3
 # Lên lịch thẳng lên mục "Đã lên lịch" của Fanpage Facebook
 schedule_on_facebook = true
+
+[video_process]
+enabled = true
+ffmpeg_path = "ffmpeg"
+ffprobe_path = "ffprobe"
+strip_metadata = true
+reencode = true
+crf = 23
+preset = "fast"
+speed = 1.04
+crop_percent = 2.0
+blur_frame = true
+blur_fg_scale = 0.92
+logo_path = ""
+use_page_avatar = true
+logo_scale = 0.15
+logo_position = "top-right"
+logo_opacity = 0.85
+logo_margin = 20

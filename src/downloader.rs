@@ -29,17 +29,30 @@ where
         .to_str()
         .context("Đường dẫn thư mục tải về chứa ký tự không hợp lệ")?;
 
+    let normalized_url = crate::analyzer::normalize_source_url(url);
+    let url = normalized_url.as_str();
+
+    if let Some(cached) = crate::analyzer::get_cached_douyin_item(url) {
+        if !cached.play_url.is_empty() {
+            return download_direct_mp4(
+                &cached.play_url,
+                &cached.meta.id,
+                output_dir,
+                on_progress,
+                cancel,
+            )
+            .await;
+        }
+    }
+
     let fragments_str = concurrent_fragments.max(1).to_string();
     // TikTok thường trả 403 Forbidden khi dùng cookie trình duyệt không khớp TLS fingerprint;
     // tải không kèm cookie (kết hợp curl_cffi impersonation) ổn định hơn.
-    let effective_cookies: &[String] = if url.to_ascii_lowercase().contains("tiktok.com") {
-        &[]
-    } else {
-        cookie_args
-    };
+    // Douyin tự động dùng data/douyin_cookies.txt nếu chưa cấu hình cookie trong config.toml.
+    let effective_cookies = crate::analyzer::effective_cookie_args(url, cookie_args);
     let mut child = Command::new(yt_dlp_path)
         .env("PYTHONUNBUFFERED", "1")
-        .args(effective_cookies)
+        .args(&effective_cookies)
         .args([
             "--no-playlist",
             "--no-warnings",
@@ -139,9 +152,15 @@ where
 
     if !status.success() {
         let err_msg = stderr_text.trim();
+        if err_msg.contains("Fresh cookies")
+            || (url.to_ascii_lowercase().contains("douyin")
+                && (err_msg.contains("403") || err_msg.to_ascii_lowercase().contains("cookie")))
+        {
+            anyhow::bail!("{}", crate::analyzer::douyin_cookie_hint());
+        }
         if err_msg.contains("Requested format is not available") {
             anyhow::bail!(
-                "Bài viết không có video để tải (thường là bài ảnh trượt / chỉ có âm thanh trên TikTok)"
+                "Bài viết không có video để tải (thường là bài ảnh trượt / chỉ có âm thanh trên TikTok/Douyin)"
             );
         }
         anyhow::bail!("yt-dlp tải video thất bại: {err_msg}");
@@ -165,6 +184,97 @@ where
                 "Nội dung chỉ có âm thanh (.{ext}), không phải video (ví dụ bài ảnh trượt TikTok) — đã bỏ qua để tránh lỗi khi đăng Facebook"
             );
         }
+    }
+
+    Ok(path)
+}
+
+async fn download_direct_mp4<F>(
+    play_url: &str,
+    video_id: &str,
+    output_dir: &Path,
+    mut on_progress: F,
+    cancel: Option<Arc<Notify>>,
+) -> Result<PathBuf>
+where
+    F: FnMut(String) + Send,
+{
+    use tokio::io::AsyncWriteExt;
+
+    let safe_id: String = video_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .collect();
+    let filename = if safe_id.is_empty() {
+        "douyin_video.mp4".to_string()
+    } else {
+        format!("douyin_{safe_id}.mp4")
+    };
+    let path = output_dir.join(filename);
+
+    let client = reqwest::Client::builder()
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+        .build()?;
+
+    let mut resp = client
+        .get(play_url)
+        .header("Referer", "https://www.douyin.com/")
+        .send()
+        .await
+        .context("Không thể kết nối tải video Douyin trực tiếp")?;
+
+    if !resp.status().is_success() {
+        anyhow::bail!(
+            "Tải video Douyin trực tiếp thất bại (HTTP {}). Link CDN có thể đã hết hạn, hãy phân tích lại từ tab Chrome.",
+            resp.status()
+        );
+    }
+
+    let total_bytes = resp.content_length();
+    let mut file = tokio::fs::File::create(&path)
+        .await
+        .with_context(|| format!("Không thể tạo file {}", path.display()))?;
+    let mut downloaded: u64 = 0;
+
+    loop {
+        let next_chunk = if let Some(ref notify) = cancel {
+            tokio::select! {
+                _ = notify.notified() => {
+                    drop(file);
+                    let _ = tokio::fs::remove_file(&path).await;
+                    anyhow::bail!("CANCELLED");
+                }
+                chunk = resp.chunk() => chunk?,
+            }
+        } else {
+            resp.chunk().await?
+        };
+
+        let Some(chunk) = next_chunk else {
+            break;
+        };
+
+        file.write_all(&chunk).await?;
+        downloaded += chunk.len() as u64;
+
+        if let Some(total) = total_bytes {
+            if total > 0 {
+                let pct = (downloaded as f64 / total as f64) * 100.0;
+                on_progress(format!(
+                    "{pct:.1}% · {:.2} MiB / {:.2} MiB",
+                    downloaded as f64 / (1024.0 * 1024.0),
+                    total as f64 / (1024.0 * 1024.0)
+                ));
+            }
+        } else {
+            on_progress(format!("{:.2} MiB", downloaded as f64 / (1024.0 * 1024.0)));
+        }
+    }
+
+    file.flush().await?;
+    if downloaded < 1024 {
+        let _ = tokio::fs::remove_file(&path).await;
+        anyhow::bail!("File Douyin tải về quá nhỏ ({downloaded} bytes), có thể link đã hết hạn.");
     }
 
     Ok(path)
