@@ -654,6 +654,11 @@
       color: var(--green);
     }
 
+    .badge-downloaded_only {
+      background: var(--green-soft);
+      color: var(--green);
+    }
+
     .badge-scheduled_fb {
       background: #e0f2fe;
       color: #0369a1;
@@ -1096,6 +1101,7 @@
                     <option value="auto">Tự xếp khung giờ trống</option>
                     <option value="now">Đăng ngay lập tức</option>
                     <option value="custom">Chọn giờ cụ thể</option>
+                    <option value="download_only">Chỉ tải về máy (không lên lịch)</option>
                   </select>
                 </div>
               </div>
@@ -1104,6 +1110,11 @@
                 <label for="customTimeInput">Chọn ngày &amp; giờ đăng</label>
                 <input id="customTimeInput" class="dtp-input" type="text" placeholder="YYYY-MM-DD HH:mm" readonly onclick="openDtp(this)" />
               </div>
+
+              <label style="display:flex; align-items:center; gap:8px; margin-top:10px; font-size:13px; cursor:pointer;">
+                <input type="checkbox" id="insertLogoChk" checked style="width:auto; margin:0;" />
+                <span>Chèn logo Page (encode CRF 18; bỏ chọn = dùng video gốc)</span>
+              </label>
 
               <div style="margin-top:14px; display:flex; gap:8px;">
                 <button id="addJobBtn" class="btn-blue" onclick="createJob()">Lên lịch đăng</button>
@@ -1167,7 +1178,12 @@
                   <option value="reel">Chỉ Facebook Reels</option>
                   <option value="video">Chỉ Video thường</option>
                 </select>
+                <label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer; white-space:nowrap;">
+                  <input type="checkbox" id="batchInsertLogoChk" checked style="width:auto; margin:0;" />
+                  <span>Chèn logo (CRF 18)</span>
+                </label>
                 <button id="addBatchBtn" class="btn-blue" onclick="submitBatch()">Thêm vào lịch tự động</button>
+                <button class="btn-secondary" onclick="submitBatch(true)">Chỉ tải về (không lên lịch)</button>
               </div>
             </div>
 
@@ -1478,14 +1494,14 @@
       updateProfileCount();
     }
 
-    async function submitBatch() {
+    async function submitBatch(downloadOnly = false) {
       const selected = profileVideos.filter(v => v.selected);
       if (!selected.length) return showToast("Vui lòng chọn ít nhất 1 video.");
 
       const post_type = document.getElementById("batchPostType").value;
       const btn = document.getElementById("addBatchBtn");
       btn.disabled = true;
-      btn.textContent = "Đang lên lịch...";
+      btn.textContent = downloadOnly ? "Đang thêm tải về..." : "Đang lên lịch...";
 
       try {
         const res = await fetch("/api/jobs/batch", {
@@ -1494,6 +1510,8 @@
           body: JSON.stringify({
             page_id: currentPageId,
             post_type,
+            insert_logo: document.getElementById("batchInsertLogoChk").checked,
+            download_only: downloadOnly,
             items: selected.map(v => ({
               url: v.url,
               title: v.title,
@@ -1929,6 +1947,7 @@
       const mode = document.getElementById("schedMode").value;
       let at = null;
       if (mode === "now") at = "now";
+      if (mode === "download_only") at = "download_only";
       if (mode === "custom") {
         at = document.getElementById("customTimeInput").value.trim();
         if (!at) return showToast("Vui lòng nhập thời gian đăng.");
@@ -1940,7 +1959,15 @@
         const res = await fetch("/api/jobs", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ url, title, caption, at, post_type, page_id: currentPageId })
+          body: JSON.stringify({
+            url,
+            title,
+            caption,
+            at,
+            post_type,
+            page_id: currentPageId,
+            insert_logo: document.getElementById("insertLogoChk").checked
+          })
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Không thể tạo bài đăng");
@@ -2089,7 +2116,7 @@
           btns += `<button class="btn-secondary btn-sm" onclick="jobAction(${j.id}, 'retry')">Thử lại</button>`;
           btns += `<button class="btn-danger-soft" onclick="jobAction(${j.id}, 'cancel')">Hủy</button>`;
           btns += `<button class="btn-secondary btn-sm" onclick="jobAction(${j.id}, 'delete')">Xóa</button>`;
-        } else if (j.status === "published" || j.status === "scheduled_fb" || j.status === "cancelled") {
+        } else if (j.status === "published" || j.status === "scheduled_fb" || j.status === "cancelled" || j.status === "downloaded_only") {
           btns += `<button class="btn-secondary btn-sm" onclick="jobAction(${j.id}, 'delete')">Xóa</button>`;
         }
 
@@ -2097,6 +2124,7 @@
           pending: "CHỜ TẢI",
           downloading: "ĐANG TẢI",
           downloaded: "ĐÃ TẢI",
+          downloaded_only: "ĐÃ TẢI VỀ",
           processing: "ĐANG XỬ LÝ",
           ready: "SẴN SÀNG",
           uploading: "ĐANG ĐĂNG",

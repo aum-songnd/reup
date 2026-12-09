@@ -202,6 +202,8 @@ async fn main() -> Result<()> {
                 duration_secs: meta.duration_secs,
                 scheduled_at,
                 allow_repost: false,
+                insert_logo: cfg.video_process.enabled && (cfg.video_process.use_page_avatar || cfg.video_process.logo_path.is_some()),
+                download_only: false,
             })?;
 
             let local_sched = scheduled_at.with_timezone(&Local);
@@ -261,6 +263,8 @@ async fn main() -> Result<()> {
                     duration_secs: entry.duration_secs,
                     scheduled_at: sched,
                     allow_repost: false,
+                insert_logo: cfg.video_process.enabled && (cfg.video_process.use_page_avatar || cfg.video_process.logo_path.is_some()),
+                download_only: false,
                 })?;
                 let local_sched = sched.with_timezone(&Local);
                 println!(

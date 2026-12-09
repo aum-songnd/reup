@@ -73,6 +73,8 @@ ffmpeg_threads = 0
 max_concurrent_gpu_encodes = 1
 # Số phiên fallback CPU đồng thời tối đa khi GPU lỗi
 max_concurrent_cpu_fallbacks = 1
+# Giới hạn FPS tối đa (0 = giữ nguyên; 30 = hạ video 60fps xuống 30fps)
+max_fps = 30
 
 [cache]
 # Dung lượng cache dùng chung tối đa (bytes, mặc định 10 GB)

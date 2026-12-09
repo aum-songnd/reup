@@ -149,6 +149,10 @@ struct CreateBatchRequest {
     items: Vec<BatchItemRequest>,
     post_type: Option<String>,
     page_id: Option<String>,
+    #[serde(default)]
+    insert_logo: Option<bool>,
+    #[serde(default)]
+    download_only: bool,
 }
 
 #[derive(Serialize)]
@@ -169,6 +173,8 @@ struct CreateJobRequest {
     page_id: Option<String>,
     #[serde(default)]
     allow_repost: bool,
+    #[serde(default)]
+    insert_logo: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -729,7 +735,12 @@ async fn create_job_handler(
 
     let target_page_id = resolve_target_page_id(&state, req.page_id.as_deref())?;
 
-    if !req.allow_repost {
+    let is_download_only = req
+        .at
+        .as_deref()
+        .is_some_and(|s| s.trim().eq_ignore_ascii_case("download_only"));
+
+    if !is_download_only && !req.allow_repost {
         if let Some((dup_id, dup_status)) = state.db.find_duplicate_for_page(&target_page_id, &url)? {
             return Err(anyhow::anyhow!(
                 "Video này đã có trên Fanpage (Job #{dup_id} - trạng thái: {dup_status}), bỏ qua để tránh đăng trùng!"
@@ -743,12 +754,16 @@ async fn create_job_handler(
         .as_deref()
         .is_some_and(|s| s.trim().eq_ignore_ascii_case("now"));
 
-    let scheduled_at = match req.at {
-        Some(ref s) if !s.trim().is_empty() => scheduler::parse_schedule_time(s)?,
-        _ => {
-            let fb_opt = resolve_fb_client(&state, &target_page_id);
-            let taken = scheduler::collect_taken_slots(&state.db, fb_opt.as_ref(), &target_page_id).await?;
-            scheduler::next_available_slot(&state.cfg.scheduler.slots, &taken, Utc::now())?
+    let scheduled_at = if is_download_only {
+        Utc::now()
+    } else {
+        match req.at {
+            Some(ref s) if !s.trim().is_empty() => scheduler::parse_schedule_time(s)?,
+            _ => {
+                let fb_opt = resolve_fb_client(&state, &target_page_id);
+                let taken = scheduler::collect_taken_slots(&state.db, fb_opt.as_ref(), &target_page_id).await?;
+                scheduler::next_available_slot(&state.cfg.scheduler.slots, &taken, Utc::now())?
+            }
         }
     };
 
@@ -762,6 +777,15 @@ async fn create_job_handler(
         duration_secs: meta.duration_secs,
         scheduled_at,
         allow_repost: req.allow_repost,
+        insert_logo: if is_download_only {
+            false
+        } else {
+            req.insert_logo.unwrap_or(
+                state.cfg.video_process.enabled
+                    && (state.cfg.video_process.use_page_avatar || state.cfg.video_process.logo_path.is_some()),
+            )
+        },
+        download_only: is_download_only,
     })?;
 
     let _ = state.events.send(JobEvent::JobsChanged {
@@ -803,10 +827,14 @@ async fn create_job_handler(
         }
     }
 
-    let scheduled_local = scheduled_at
-        .with_timezone(&Local)
-        .format("%Y-%m-%d %H:%M")
-        .to_string();
+    let scheduled_local = if is_download_only {
+        "Chỉ tải về máy (không lên lịch)".to_string()
+    } else {
+        scheduled_at
+            .with_timezone(&Local)
+            .format("%Y-%m-%d %H:%M")
+            .to_string()
+    };
 
     Ok(Json(CreateJobResponse {
         id,
@@ -1020,27 +1048,38 @@ async fn create_batch_handler(
     }
 
     let target_page_id = resolve_target_page_id(&state, req.page_id.as_deref())?;
-    let fb_opt = resolve_fb_client(&state, &target_page_id);
-    let mut taken = scheduler::collect_taken_slots(&state.db, fb_opt.as_ref(), &target_page_id).await?;
+    let mut taken = if req.download_only {
+        Vec::new()
+    } else {
+        let fb_opt = resolve_fb_client(&state, &target_page_id);
+        scheduler::collect_taken_slots(&state.db, fb_opt.as_ref(), &target_page_id).await?
+    };
     let mut first_slot = String::new();
     let mut last_slot = String::new();
     let mut added_count = 0usize;
     let mut skipped_duplicates = 0usize;
 
     for item in req.items {
-        if state
-            .db
-            .find_duplicate_for_page(&target_page_id, &item.url)?
-            .is_some()
+        if !req.download_only
+            && state
+                .db
+                .find_duplicate_for_page(&target_page_id, &item.url)?
+                .is_some()
         {
             skipped_duplicates += 1;
             continue;
         }
-        let sched = match item.at {
-            Some(ref s) if !s.trim().is_empty() => scheduler::parse_schedule_time(s)?,
-            _ => scheduler::next_available_slot(&state.cfg.scheduler.slots, &taken, Utc::now())?,
+        let sched = if req.download_only {
+            Utc::now()
+        } else {
+            match item.at {
+                Some(ref s) if !s.trim().is_empty() => scheduler::parse_schedule_time(s)?,
+                _ => scheduler::next_available_slot(&state.cfg.scheduler.slots, &taken, Utc::now())?,
+            }
         };
-        taken.push(sched);
+        if !req.download_only {
+            taken.push(sched);
+        }
 
         let local_str = sched
             .with_timezone(&Local)
@@ -1075,6 +1114,15 @@ async fn create_batch_handler(
             duration_secs: item.duration_secs,
             scheduled_at: sched,
             allow_repost: false,
+            insert_logo: if req.download_only {
+                false
+            } else {
+                req.insert_logo.unwrap_or(
+                    state.cfg.video_process.enabled
+                        && (state.cfg.video_process.use_page_avatar || state.cfg.video_process.logo_path.is_some()),
+                )
+            },
+            download_only: req.download_only,
         })?;
         added_count += 1;
     }

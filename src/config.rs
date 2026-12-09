@@ -164,6 +164,9 @@ pub struct VideoProcessConfig {
     /// Số phiên fallback CPU đồng thời tối đa khi GPU lỗi
     #[serde(default = "default_one")]
     pub max_concurrent_cpu_fallbacks: usize,
+    /// Giới hạn FPS tối đa đầu ra (0 = giữ nguyên FPS gốc; ví dụ 30 = hạ video 60fps xuống 30fps)
+    #[serde(default)]
+    pub max_fps: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -255,6 +258,7 @@ impl Default for VideoProcessConfig {
             ffmpeg_threads: 0,
             max_concurrent_gpu_encodes: 1,
             max_concurrent_cpu_fallbacks: 1,
+            max_fps: 0,
         }
     }
 }

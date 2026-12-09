@@ -251,12 +251,18 @@
       <option value="auto">Tự xếp khung giờ trống tiếp theo</option>
       <option value="now">Đăng ngay lập tức</option>
       <option value="custom">Chọn ngày &amp; giờ cụ thể</option>
+      <option value="download_only">Chỉ tải về máy (không lên lịch)</option>
     </select>
 
     <div id="customWrap" style="display:none;">
       <label for="customInput">Chọn ngày &amp; giờ đăng</label>
       <input id="customInput" type="datetime-local" />
     </div>
+
+    <label style="display:flex; align-items:center; gap:6px; margin-top:8px; font-size:12px; font-weight:normal; cursor:pointer;">
+      <input type="checkbox" id="insertLogoChk" checked style="width:auto; margin:0;" />
+      <span>Chèn logo Page (CRF 18; bỏ chọn = dùng video gốc)</span>
+    </label>
 
     <div class="row">
       <button id="addBtn" class="btn-success">Thêm vào hàng đợi</button>

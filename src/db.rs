@@ -17,6 +17,7 @@ pub enum JobStatus {
     Published,
     Failed,
     Cancelled,
+    DownloadedOnly,
 }
 
 impl JobStatus {
@@ -33,6 +34,7 @@ impl JobStatus {
             JobStatus::Published => "published",
             JobStatus::Failed => "failed",
             JobStatus::Cancelled => "cancelled",
+            JobStatus::DownloadedOnly => "downloaded_only",
         }
     }
 
@@ -49,6 +51,7 @@ impl JobStatus {
             "published" => Ok(JobStatus::Published),
             "failed" => Ok(JobStatus::Failed),
             "cancelled" => Ok(JobStatus::Cancelled),
+            "downloaded_only" => Ok(JobStatus::DownloadedOnly),
             other => anyhow::bail!("Trạng thái job không hợp lệ: {other}"),
         }
     }
@@ -89,12 +92,14 @@ pub struct VideoJob {
     pub allow_repost: bool,
     pub fb_finish_attempted: bool,
     pub fb_upload_type: Option<String>,
+    pub insert_logo: bool,
+    pub download_only: bool,
 }
 
 const JOB_COLS: &str = "id, page_id, source_url, platform, post_type, title, caption, duration_secs,
     local_path, status, scheduled_at, fb_video_id, error_message, created_at, updated_at,
     original_cache_key, processed_cache_key, fb_upload_session, retry_count, retry_at, allow_repost,
-    fb_finish_attempted, fb_upload_type";
+    fb_finish_attempted, fb_upload_type, insert_logo, download_only";
 
 #[derive(Debug, Clone)]
 pub struct MediaCacheRecord {
@@ -127,6 +132,8 @@ pub struct NewJob {
     pub duration_secs: Option<f64>,
     pub scheduled_at: DateTime<Utc>,
     pub allow_repost: bool,
+    pub insert_logo: bool,
+    pub download_only: bool,
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize)]
@@ -247,6 +254,8 @@ impl Database {
         let _ = conn.execute("ALTER TABLE jobs ADD COLUMN allow_repost INTEGER NOT NULL DEFAULT 0", []);
         let _ = conn.execute("ALTER TABLE jobs ADD COLUMN fb_finish_attempted INTEGER NOT NULL DEFAULT 0", []);
         let _ = conn.execute("ALTER TABLE jobs ADD COLUMN fb_upload_type TEXT", []);
+        let _ = conn.execute("ALTER TABLE jobs ADD COLUMN insert_logo INTEGER NOT NULL DEFAULT 1", []);
+        let _ = conn.execute("ALTER TABLE jobs ADD COLUMN download_only INTEGER NOT NULL DEFAULT 0", []);
         let _ = conn.execute("ALTER TABLE media_cache ADD COLUMN content_hash TEXT", []);
         let _ = conn.execute("ALTER TABLE media_cache ADD COLUMN file_mtime_ns INTEGER", []);
         let _ = conn.execute("ALTER TABLE media_cache ADD COLUMN verified_at TEXT", []);
@@ -392,8 +401,8 @@ impl Database {
             "INSERT INTO jobs (
                 page_id, source_url, platform, post_type, title, caption, duration_secs,
                 local_path, status, scheduled_at, fb_video_id, error_message,
-                created_at, updated_at, allow_repost
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8, ?9, NULL, NULL, ?10, ?10, ?11)",
+                created_at, updated_at, allow_repost, insert_logo, download_only
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8, ?9, NULL, NULL, ?10, ?10, ?11, ?12, ?13)",
             params![
                 job.page_id,
                 job.source_url,
@@ -405,7 +414,9 @@ impl Database {
                 JobStatus::Pending.as_str(),
                 job.scheduled_at.to_rfc3339(),
                 now,
-                if job.allow_repost { 1 } else { 0 }
+                if job.allow_repost { 1 } else { 0 },
+                if job.insert_logo { 1 } else { 0 },
+                if job.download_only { 1 } else { 0 }
             ],
         )?;
         Ok(conn.last_insert_rowid())
@@ -761,6 +772,19 @@ impl Database {
             ],
         )?;
         Ok(changed > 0)
+    }
+
+    pub fn mark_downloaded_only(&self, id: i64, local_path: &str) -> Result<bool> {
+        let now = Utc::now().to_rfc3339();
+        self.with_conn_retry(|conn| {
+            let changed = conn.execute(
+                "UPDATE jobs
+                 SET status = ?1, local_path = ?2, error_message = NULL, updated_at = ?3
+                 WHERE id = ?4 AND status = 'downloading'",
+                params![JobStatus::DownloadedOnly.as_str(), local_path, now, id],
+            )?;
+            Ok(changed > 0)
+        })
     }
 
     /// Atomic job claiming: chỉ cho phép 1 Process Worker nhận quyền xử lý job từ trạng thái `downloaded`.
@@ -1732,6 +1756,8 @@ fn row_to_job(row: &rusqlite::Row<'_>) -> rusqlite::Result<VideoJob> {
         allow_repost: row.get::<_, Option<i64>>(20)?.unwrap_or(0) != 0,
         fb_finish_attempted: row.get::<_, Option<i64>>(21)?.unwrap_or(0) != 0,
         fb_upload_type: row.get(22)?,
+        insert_logo: row.get::<_, Option<i64>>(23)?.unwrap_or(1) != 0,
+        download_only: row.get::<_, Option<i64>>(24)?.unwrap_or(0) != 0,
     })
 }
 
@@ -1927,7 +1953,7 @@ mod tests {
                 caption: "Cap".to_string(),
                 duration_secs: Some(15.0),
                 scheduled_at: Utc::now(),
-                allow_repost: false,
+                allow_repost: false, insert_logo: true, download_only: false,
             })
             .unwrap();
 
@@ -1954,7 +1980,7 @@ mod tests {
                     caption: "Cap".to_string(),
                     duration_secs: Some(20.0),
                     scheduled_at: Utc::now(),
-                    allow_repost: false,
+                    allow_repost: false, insert_logo: true, download_only: false,
                 })
                 .unwrap();
             if i == 1 {
@@ -1992,7 +2018,7 @@ mod tests {
                 caption: "Cap".to_string(),
                 duration_secs: None,
                 scheduled_at: Utc::now(),
-                allow_repost: false,
+                allow_repost: false, insert_logo: true, download_only: false,
             })
             .unwrap();
 
@@ -2030,7 +2056,7 @@ mod tests {
                 caption: "Cap".to_string(),
                 duration_secs: None,
                 scheduled_at: Utc::now(),
-                allow_repost: false,
+                allow_repost: false, insert_logo: true, download_only: false,
             })
             .unwrap();
 
@@ -2084,7 +2110,7 @@ mod tests {
                 caption: "Cap".to_string(),
                 duration_secs: None,
                 scheduled_at: Utc::now(),
-                allow_repost: false,
+                allow_repost: false, insert_logo: true, download_only: false,
             })
             .unwrap();
 
@@ -2118,7 +2144,7 @@ mod tests {
                 caption: "Cap".to_string(),
                 duration_secs: None,
                 scheduled_at: Utc::now(),
-                allow_repost: false,
+                allow_repost: false, insert_logo: true, download_only: false,
             })
             .unwrap();
 

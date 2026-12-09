@@ -755,7 +755,12 @@ quickNowBtn.addEventListener("click", async () => {
     let res = await fetch(`${API_BASE}/api/jobs`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url, at: "now", page_id: selectedPageId || null })
+      body: JSON.stringify({
+        url,
+        at: "now",
+        page_id: selectedPageId || null,
+        insert_logo: document.getElementById("insertLogoChk")?.checked ?? true
+      })
     });
     let data = await res.json();
     const fallbackPlat = lowerUrl.includes("instagram.com") ? "Instagram" : (lowerUrl.includes("facebook.com") ? "Facebook" : null);
@@ -766,7 +771,12 @@ quickNowBtn.addEventListener("click", async () => {
         res = await fetch(`${API_BASE}/api/jobs`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ url, at: "now", page_id: selectedPageId || null })
+          body: JSON.stringify({
+            url,
+            at: "now",
+            page_id: selectedPageId || null,
+            insert_logo: document.getElementById("insertLogoChk")?.checked ?? true
+          })
         });
         data = await res.json();
       } else if (fbRes.reason) {
@@ -791,6 +801,7 @@ addBtn.addEventListener("click", async () => {
   const post_type = postType.value;
   let at = null;
   if (schedMode.value === "now") at = "now";
+  if (schedMode.value === "download_only") at = "download_only";
   if (schedMode.value === "custom") {
     at = customInput.value.trim();
     if (!at) return showMsg("Vui lòng nhập giờ đăng.", true);
@@ -802,7 +813,15 @@ addBtn.addEventListener("click", async () => {
     const res = await fetch(`${API_BASE}/api/jobs`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url, title, caption, at, post_type, page_id: selectedPageId || null })
+      body: JSON.stringify({
+        url,
+        title,
+        caption,
+        at,
+        post_type,
+        page_id: selectedPageId || null,
+        insert_logo: document.getElementById("insertLogoChk")?.checked ?? true
+      })
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Không thể thêm job");

@@ -854,6 +854,39 @@ pub async fn download_job_stage(
 
     match result {
         Ok(path) => {
+            if job.download_only {
+                let _ = tokio::fs::create_dir_all(&cfg.download_dir).await;
+                let safe_title: String = job
+                    .title
+                    .chars()
+                    .map(|c| {
+                        if c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' {
+                            c
+                        } else {
+                            '_'
+                        }
+                    })
+                    .take(80)
+                    .collect::<String>()
+                    .trim()
+                    .replace(' ', "_");
+                let base_name = if safe_title.is_empty() {
+                    format!("video_{}", job.id)
+                } else {
+                    format!("{safe_title}_{}", job.id)
+                };
+                let dest_path = cfg.download_dir.join(format!("{base_name}.mp4"));
+                tokio::fs::copy(&path, &dest_path)
+                    .await
+                    .with_context(|| format!("Không thể lưu file tải về tới {}", dest_path.display()))?;
+                let _ = db.release_job_cache_refs(job.id);
+                let dest_str = dest_path.to_string_lossy().to_string();
+                if db.mark_downloaded_only(job.id, &dest_str)? {
+                    emit_status_changed(events, Some(job.id), "downloaded_only");
+                    info!("Đã tải xong video (chỉ tải về) #{} -> {}", job.id, dest_str);
+                }
+                return Ok(dest_path);
+            }
             let path_str = path.to_string_lossy().to_string();
             if db.mark_downloaded_conditional(job.id, &path_str, Some(&orig_key))? {
                 emit_status_changed(events, Some(job.id), "downloaded");
@@ -954,13 +987,21 @@ pub async fn process_job_stage(
     }
     emit_status_changed(events, Some(job.id), "processing");
 
-    let page_logo = resolve_or_fetch_page_logo(cfg, db, &job.page_id).await;
-    if !crate::processor::needs_video_processing(&cfg.video_process, page_logo.as_deref()) {
+    let mut effective_proc_cfg = cfg.video_process.clone();
+    let page_logo = if job.insert_logo {
+        effective_proc_cfg.crf = 18;
+        resolve_or_fetch_page_logo(cfg, db, &job.page_id).await
+    } else {
+        effective_proc_cfg.logo_path = None;
+        effective_proc_cfg.use_page_avatar = false;
+        None
+    };
+    if !crate::processor::needs_video_processing(&effective_proc_cfg, page_logo.as_deref()) {
         unregister_cancel_notify(cancel_map, job.id);
         if db.mark_ready_conditional(job.id, orig_path_str, None)? {
             emit_status_changed(events, Some(job.id), "ready");
             runtime.ready_notify.notify_one();
-            info!("Job #{} không cần chỉnh sửa -> Ready ngay", job.id);
+            info!("Job #{} không cần chỉnh sửa -> Ready ngay (dùng video gốc)", job.id);
         }
         return Ok(orig_path);
     }
@@ -988,8 +1029,12 @@ pub async fn process_job_stage(
         }
     };
 
-    let logo_path = crate::processor::resolve_logo_path(&cfg.video_process, page_logo.as_deref());
-    let proc_key = match cache::processed_cache_key(&orig_content_hash, &cfg.video_process, logo_path.as_deref()) {
+    let logo_path = if job.insert_logo {
+        crate::processor::resolve_logo_path(&effective_proc_cfg, page_logo.as_deref())
+    } else {
+        None
+    };
+    let proc_key = match cache::processed_cache_key(&orig_content_hash, &effective_proc_cfg, logo_path.as_deref()) {
         Ok(k) => k,
         Err(e) => {
             unregister_cancel_notify(cancel_map, job.id);
@@ -1153,7 +1198,7 @@ pub async fn process_job_stage(
                 });
 
                 let proc_res = crate::processor::process_video_to(
-                    &cfg.video_process,
+                    &effective_proc_cfg,
                     &orig_path,
                     &proc_tmp,
                     page_logo.as_deref(),
@@ -2554,6 +2599,8 @@ mod tests {
             allow_repost: false,
             fb_finish_attempted: false,
             fb_upload_type: None,
+            insert_logo: true,
+            download_only: false,
         }
     }
 

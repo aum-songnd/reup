@@ -654,6 +654,9 @@ fn build_ffmpeg_args(
     }
 
     if needs_encode {
+        if cfg.max_fps > 0 {
+            args.extend(["-fpsmax".to_string(), cfg.max_fps.to_string()]);
+        }
         let preset = if cfg.preset.trim().is_empty() {
             "fast"
         } else {

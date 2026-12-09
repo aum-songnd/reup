@@ -281,8 +281,9 @@ pub fn processed_cache_key(
     };
 
     let spec = format!(
-        "{PROC_ALGO_VERSION}|orig_sha256={original_content_hash}|logo={logo_hash}|reencode={}|speed={speed:.4}|crop={crop:.4}|blur={}|blur_fg={blur_fg:.4}|lscale={logo_scale:.4}|lpos={}|lopa={logo_opacity:.2}|lmar={}|crf={crf}|preset={preset}|strip={}",
+        "{PROC_ALGO_VERSION}|orig_sha256={original_content_hash}|logo={logo_hash}|reencode={}|max_fps={}|speed={speed:.4}|crop={crop:.4}|blur={}|blur_fg={blur_fg:.4}|lscale={logo_scale:.4}|lpos={}|lopa={logo_opacity:.2}|lmar={}|crf={crf}|preset={preset}|strip={}",
         cfg.reencode,
+        cfg.max_fps,
         cfg.blur_frame,
         cfg.logo_position.trim().to_ascii_lowercase(),
         cfg.logo_margin,

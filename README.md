@@ -106,6 +106,7 @@ Douyin chặn `yt-dlp` bằng `a_bogus` / 403 trên API web, nên luồng Douyin
      logo_position = "top-right"
      logo_opacity = 0.85
      logo_margin = 20
+     max_fps = 30
      ```
    - Trên Ubuntu, đảm bảo đã cài `yt-dlp`, `ffmpeg`, `ffprobe` trong `PATH` (`sudo apt install ffmpeg` và cài `yt-dlp` bản mới nhất), rồi chạy `cargo build --release` và `./start.sh`.
 
@@ -143,6 +144,8 @@ cargo run -- cancel 2
 
 ## 4. Độ ổn định & Phục hồi sự cố
 
+- **Tùy chọn Chèn logo & Chỉ tải về**: Trên Web UI và Chrome Extension, có thể bật/tắt **Chèn logo Page** cho từng job (bật = encode `crf = 18` và giới hạn `max_fps = 30`; tắt = bỏ qua FFmpeg, dùng thẳng video gốc). Chế độ **Chỉ tải về máy (không lên lịch)** lưu trực tiếp file `.mp4` vào thư mục `downloads/`.
+- **Chống trùng lịch với Facebook Page**: Khi lập lịch tự động, tool tự đọc cả lịch trong SQLite lẫn các bài đang lên lịch trực tiếp trên Facebook Page (`list_page_items`) để giữ khoảng cách tối thiểu theo chu kỳ khung giờ (~4 tiếng).
 - **Kiểm soát tiếp nhận & hàng đợi**: Giới hạn số task được tiếp nhận riêng với số tiến trình tải/encode/upload thực sự chạy (`max_admitted_*` và `max_concurrent_*`), tính cả job đang xử lý vào giới hạn hàng đợi đầu ra (`max_downloaded_queue`, `max_ready_queue`). Job chờ cache do job khác xây không giữ slot thực thi.
 - **Hủy job tức thì**: Hủy job đang chờ slot, chờ cache hoặc chờ retry sẽ thoát ngay lập tức, giải phóng slot, reservation và cache ref mà không làm hỏng job khác dùng chung cache.
 - **Dự trữ dung lượng ổ cứng nguyên tử**: Kiểm tra và cấp phát reservation theo ổ đĩa thực tế, tự động điều chỉnh theo dung lượng đã ghi xuống đĩa để tránh cấp trùng; thiếu dung lượng sẽ tạm hoãn và tự tiếp tục khi trống chỗ.
