@@ -1,4 +1,5 @@
 mod analyzer;
+mod cache;
 mod config;
 mod db;
 mod downloader;
@@ -123,6 +124,7 @@ async fn main() -> Result<()> {
 
     let cli = Cli::parse();
     let cfg = AppConfig::load(&cli.config)?;
+    rotate_log_if_needed(&cache::data_base_dir(&cfg).join("fb-reup.log"), 10 * 1024 * 1024);
 
     match cli.command {
         Commands::CheckAuth => {
@@ -198,6 +200,7 @@ async fn main() -> Result<()> {
                 caption: final_caption,
                 duration_secs: meta.duration_secs,
                 scheduled_at,
+                allow_repost: false,
             })?;
 
             let local_sched = scheduled_at.with_timezone(&Local);
@@ -255,6 +258,7 @@ async fn main() -> Result<()> {
                     caption,
                     duration_secs: entry.duration_secs,
                     scheduled_at: sched,
+                    allow_repost: false,
                 })?;
                 let local_sched = sched.with_timezone(&Local);
                 println!(
@@ -305,6 +309,7 @@ async fn main() -> Result<()> {
         }
 
         Commands::Run => {
+            let _lock = acquire_instance_lock(&cfg)?;
             let creds = FacebookCredentials::from_env()?;
             let fb = FacebookClient::new(creds, cfg.facebook.clone());
             let db = Database::open(&cfg.db_path)?;
@@ -318,7 +323,7 @@ async fn main() -> Result<()> {
             let job = db
                 .get_job(id)?
                 .with_context(|| format!("Không tìm thấy job #{id}"))?;
-            let fb_id = scheduler::process_single_job(&cfg, &db, &fb, &job, None, None).await?;
+            let fb_id = scheduler::process_single_job(&cfg, &db, &fb, &job, None, None, None, None).await?;
             println!("Đã đăng thành công job #{id}! Facebook Video ID: {fb_id}");
         }
 
@@ -345,6 +350,7 @@ async fn main() -> Result<()> {
         }
 
         Commands::Ui { port } => {
+            let _lock = acquire_instance_lock(&cfg)?;
             web::serve(cfg, port).await?;
         }
     }
@@ -361,5 +367,59 @@ fn truncate_chars(s: &str, max_chars: usize) -> String {
         format!("{prefix}...")
     } else {
         s.chars().take(max_chars).collect()
+    }
+}
+
+struct InstanceLockGuard {
+    path: PathBuf,
+}
+
+impl Drop for InstanceLockGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+fn acquire_instance_lock(cfg: &AppConfig) -> Result<InstanceLockGuard> {
+    let base = cache::data_base_dir(cfg);
+    std::fs::create_dir_all(&base)?;
+    let lock_path = base.join("fb-reup.lock");
+
+    if let Ok(raw) = std::fs::read_to_string(&lock_path) {
+        if let Ok(pid) = raw.trim().parse::<u32>() {
+            if pid != std::process::id() && is_pid_alive(pid) {
+                anyhow::bail!(
+                    "Đã có một tiến trình fb-reup khác (PID {pid}) đang chạy cùng dữ liệu tại {}.",
+                    base.display()
+                );
+            }
+        }
+        let _ = std::fs::remove_file(&lock_path);
+    }
+
+    std::fs::write(&lock_path, std::process::id().to_string())
+        .with_context(|| format!("Không thể tạo lockfile {}", lock_path.display()))?;
+    Ok(InstanceLockGuard { path: lock_path })
+}
+
+fn rotate_log_if_needed(log_path: &PathBuf, max_bytes: u64) {
+    if let Ok(meta) = std::fs::metadata(log_path) {
+        if meta.len() > max_bytes {
+            let backup = log_path.with_extension("log.1");
+            let _ = std::fs::remove_file(&backup);
+            let _ = std::fs::rename(log_path, &backup);
+        }
+    }
+}
+
+fn is_pid_alive(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        std::path::Path::new(&format!("/proc/{pid}")).exists()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        false
     }
 }

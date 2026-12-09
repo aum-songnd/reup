@@ -33,6 +33,34 @@ function showMsg(text, isErr = false) {
 }
 
 function clearMsg() {
+  msgBox.textContent = "";
+  msgBox.className = "msg";
+}
+
+async function fetchWithTimeoutAndRetry(url, options = {}, retries = 2, timeoutMs = 10000) {
+  let lastErr;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const resp = await fetch(url, { ...options, signal: ctrl.signal });
+      clearTimeout(timer);
+      if (resp.status >= 500 && attempt < retries) {
+        await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+        continue;
+      }
+      return resp;
+    } catch (e) {
+      clearTimeout(timer);
+      lastErr = e;
+      if (attempt < retries) {
+        await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+        continue;
+      }
+    }
+  }
+  throw lastErr;
+}
   msgBox.className = "msg";
   msgBox.textContent = "";
 }
@@ -170,7 +198,7 @@ function renderPagesUI() {
 }
 
 async function loadPages() {
-  const res = await fetch(`${API_BASE}/api/pages`);
+  const res = await fetchWithTimeoutAndRetry(`${API_BASE}/api/pages`, {}, 1, 5000);
   if (!res.ok) throw new Error("Không tải được danh sách Fanpage");
   allPages = await res.json();
   renderPagesUI();
@@ -635,7 +663,7 @@ async function init() {
 
   // Kiểm tra server local & tải danh sách Fanpage
   try {
-    const res = await fetch(`${API_BASE}/api/status`);
+    const res = await fetchWithTimeoutAndRetry(`${API_BASE}/api/status`, {}, 2, 5000);
     const data = await res.json();
     syncDouyinCookies();
     syncInstagramCookies();

@@ -33,8 +33,21 @@ cleanup_after_upload = true
 concurrent_fragments = 8
 # Số video tải cùng lúc trong hàng đợi
 max_concurrent_downloads = 3
+# Số video xử lý FFmpeg cùng lúc
+max_concurrent_processes = 1
+# Số video upload lên Facebook cùng lúc
+max_concurrent_uploads = 2
+# Giới hạn hàng đợi backpressure (đã tải / sẵn sàng)
+max_downloaded_queue = 10
+max_ready_queue = 20
 # Lên lịch thẳng lên mục "Đã lên lịch" của Fanpage Facebook
 schedule_on_facebook = true
+# Thời gian chờ tối đa (giây) để worker hoàn tất an toàn khi tắt tool trước khi thu hồi tiến trình con
+shutdown_timeout_secs = 15
+# Giới hạn số task tiếp nhận tối đa cho mỗi công đoạn (0 = tự động = 2x giới hạn thực thi)
+max_admitted_downloads = 0
+max_admitted_processes = 0
+max_admitted_uploads = 0
 
 [video_process]
 enabled = true
@@ -54,3 +67,21 @@ logo_scale = 0.12
 logo_position = "top-right"
 logo_opacity = 0.5
 logo_margin = 20
+# Số luồng FFmpeg CPU tối đa (0 = tự động giới hạn hợp lý)
+ffmpeg_threads = 0
+# Số phiên encode GPU đồng thời tối đa
+max_concurrent_gpu_encodes = 1
+# Số phiên fallback CPU đồng thời tối đa khi GPU lỗi
+max_concurrent_cpu_fallbacks = 1
+
+[cache]
+# Dung lượng cache dùng chung tối đa (bytes, mặc định 10 GB)
+max_cache_bytes = 10737418240
+# Dung lượng ổ cứng trống tối thiểu (bytes, mặc định 5 GB)
+min_free_disk_bytes = 5368709120
+# Thời gian giữ cache không sử dụng (giờ)
+ttl_hours = 48
+# Chu kỳ dọn cache (giây, mặc định 30 phút)
+cleanup_interval_secs = 1800
+# Dung lượng dự trữ mặc định khi tải video nếu thiếu metadata (bytes, mặc định 200 MiB)
+default_download_reserve_bytes = 209715200

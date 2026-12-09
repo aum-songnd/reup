@@ -106,6 +106,13 @@ Vào thư mục dự án trên Windows:
    concurrent_fragments = 8
    # Số video tải cùng lúc
    max_concurrent_downloads = 3
+   # Số video xử lý FFmpeg cùng lúc
+   max_concurrent_processes = 1
+   # Số video stream upload lên Facebook cùng lúc
+   max_concurrent_uploads = 2
+   # Giới hạn hàng đợi backpressure (đã tải / sẵn sàng)
+   max_downloaded_queue = 10
+   max_ready_queue = 20
    # Lên lịch thẳng lên mục "Đã lên lịch" của Fanpage Facebook
    schedule_on_facebook = true
 
@@ -114,7 +121,7 @@ Vào thư mục dự án trên Windows:
    ffmpeg_path = "ffmpeg"
    ffprobe_path = "ffprobe"
    strip_metadata = false
-   reencode = false
+   # Tool tự động: không chỉnh sửa -> bỏ qua encode; có chỉnh sửa -> tự dùng GPU (NVENC/QSV/AMF) hoặc fallback CPU (libx264)
    crf = 18
    preset = "fast"
    speed = 1.0
@@ -127,9 +134,25 @@ Vào thư mục dự án trên Windows:
    logo_position = "top-right"
    logo_opacity = 0.5
    logo_margin = 20
+   # Giới hạn luồng CPU & số phiên encode GPU/CPU fallback đồng thời
+   ffmpeg_threads = 0
+   max_concurrent_gpu_encodes = 1
+   max_concurrent_cpu_fallbacks = 1
+
+   [cache]
+   # Dung lượng cache dùng chung tối đa (bytes, mặc định 10 GB)
+   max_cache_bytes = 10737418240
+   # Dung lượng ổ cứng trống tối thiểu (bytes, mặc định 5 GB)
+   min_free_disk_bytes = 5368709120
+   # Thời gian giữ cache không sử dụng (giờ)
+   ttl_hours = 48
+   # Chu kỳ dọn cache (giây, mặc định 30 phút)
+   cleanup_interval_secs = 1800
    ```
 
    > **Lưu ý trên Windows:**
+   > - **Tổ chức cache & thư mục tạm**: Video gốc dùng chung lưu tại `data\cache\original\`, video đã encode dùng chung theo cấu hình lưu tại `data\cache\processed\`, file tạm từng job nằm ở `data\temp\`. Các tham số Worker có thể chỉnh trực tiếp trên Web UI qua nút **⚙ Cấu hình Worker**.
+   > - **GPU Encode trên Windows**: Nếu máy có card NVIDIA (`h264_nvenc`), Intel QuickSync (`h264_qsv`) hoặc AMD (`h264_amf`) được `ffmpeg` hỗ trợ, tool sẽ tự động dùng GPU khi có chỉnh sửa video và tự fallback sang CPU (`libx264`) nếu gặp lỗi; nếu không chỉnh sửa video (chỉ reup nguyên bản), bước encode được bỏ qua hoàn toàn.
    > - Nếu `yt_dlp_path` vẫn đang là `/home/songnd/.local/bin/yt-dlp` (do copy từ Ubuntu), **phải sửa thành** `yt_dlp_path = "yt-dlp"`.
    > - Trên Windows, Chrome bản mới (127+) khóa file `Cookies` và bật *App-Bound Encryption* nên `yt-dlp` không đọc trực tiếp được `cookies_from_browser = "chrome"`. Khi thao tác qua **Chrome Extension (`FB Reup Studio`)**, extension đã tự động đồng bộ cookie vào `data/*_cookies.txt` (Douyin, Instagram, Facebook) và tự lấy luồng MP4 trực tiếp từ tab khi cần. Nếu chạy CLI thuần không qua Extension, hãy dùng `cookies_from_browser = "firefox"` hoặc `cookies_file = "cookies.txt"`.
 
@@ -204,6 +227,14 @@ Trong thư mục dự án đã có sẵn các file `.bat`:
   .\target\release\fb-reup.exe list
   ```
 - **Lỗi `code=368` (giới hạn tần suất của Facebook)**:
-  - Facebook đang tạm giới hạn tốc độ đăng/lên lịch của Fanpage. Scheduler sẽ tự động tạm nghỉ 15 phút rồi thử lại, không cần thao tác thủ công.
+  - Facebook đang tạm giới hạn tốc độ đăng/lên lịch của Fanpage. Scheduler sẽ tự động tạm nghỉ theo `Retry-After` (hoặc mặc định 15 phút) rồi thử lại, không cần thao tác thủ công.
+- **Tự động phục hồi & bảo vệ chống đăng trùng**:
+  - Lỗi mạng/upload tạm thời được tự động thử lại theo exponential backoff + jitter (tối đa 5 lần), giữ nguyên file đã tải/xử lý và phục hồi offset upload dở dang (`fb_upload_session`).
+  - Nếu mất kết nối khi đang upload, job chuyển sang trạng thái `verifying` để xác minh với Facebook trước khi thử lại, tránh đăng trùng.
+  - Nếu Token Fanpage hết hạn (`code=190`/`102`), tool tự tạm dừng riêng Fanpage đó (`paused`) để tránh lỗi hàng loạt; khi ổ cứng thấp hơn `min_free_disk_bytes`, worker tải/encode tự tạm dừng và tự tiếp tục khi đủ dung lượng.
+- **Lockfile & Log rotation**:
+  - Tool tạo `data\fb-reup.lock` để ngăn chạy trùng 2 instance trên cùng thư mục `data\`. Khi tắt bằng `stop.bat` hoặc `Ctrl+C`, server chờ tối đa 8 giây để worker đang chạy lưu trạng thái sạch sẽ.
+  - File log `data\fb-reup.log` tự xoay vòng sang `data\fb-reup.log.1` khi vượt quá 10 MB.
+  - Có thể xem nhanh trạng thái tài nguyên, hàng đợi, cache hit/miss qua `http://127.0.0.1:3000/api/monitor`.
 - **Chạy song song cả Ubuntu và Windows**:
   - Không dùng chung 1 `FB_PAGE_ID` trên cả 2 máy cùng lúc nếu cùng chia sẻ hàng đợi, tránh trùng bài và dính spam limit (`code=368`). Nếu muốn chạy cả 2 máy song song, mỗi máy nên cấu hình một `FB_PAGE_ID` riêng trong `.env`.

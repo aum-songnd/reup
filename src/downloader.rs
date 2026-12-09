@@ -2,9 +2,14 @@ use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::Notify;
+
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+const MUX_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+const FFPROBE_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Tải video từ URL về thư mục `output_dir` dưới dạng MP4 và trả về đường dẫn file thực tế.
 /// Hỗ trợ callback tiến trình tải (`on_progress`) và hủy ngang qua `cancel`.
@@ -34,15 +39,24 @@ where
 
     if let Some(cached) = crate::analyzer::get_cached_douyin_item(url) {
         if !cached.play_url.is_empty() {
-            return download_direct_mp4(
-                &cached.play_url,
-                cached.audio_url.as_deref(),
-                &cached.meta.id,
-                output_dir,
-                on_progress,
-                cancel,
+            return tokio::time::timeout(
+                DOWNLOAD_TIMEOUT,
+                download_direct_mp4(
+                    &cached.play_url,
+                    cached.audio_url.as_deref(),
+                    &cached.meta.id,
+                    output_dir,
+                    on_progress,
+                    cancel,
+                ),
             )
-            .await;
+            .await
+            .map_err(|_| {
+                anyhow::anyhow!(
+                    "TIMEOUT: Tải video trực tiếp vượt quá {} phút",
+                    DOWNLOAD_TIMEOUT.as_secs() / 60
+                )
+            })?;
         }
     }
 
@@ -51,13 +65,16 @@ where
     // tải không kèm cookie (kết hợp curl_cffi impersonation) ổn định hơn.
     // Douyin tự động dùng data/douyin_cookies.txt nếu chưa cấu hình cookie trong config.toml.
     let effective_cookies = crate::analyzer::effective_cookie_args(url, cookie_args);
-    let mut child = Command::new(yt_dlp_path)
+    let mut cmd = Command::new(yt_dlp_path);
+    crate::cache::configure_isolated_process_group(&mut cmd);
+    let mut child = cmd
         .env("PYTHONUNBUFFERED", "1")
         .args(&effective_cookies)
         .args([
             "--no-playlist",
             "--no-warnings",
             "--no-color",
+            "--continue",
             "--newline",
             "--progress",
             "-N",
@@ -82,6 +99,7 @@ where
         ])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
+        .kill_on_drop(true)
         .spawn()
         .with_context(|| format!("Không thể chạy '{yt_dlp_path}' để tải video"))?;
 
@@ -90,65 +108,97 @@ where
 
     let stderr_handle = tokio::spawn(async move {
         let mut lines = BufReader::new(stderr).lines();
-        let mut collected = Vec::new();
+        let mut collected = std::collections::VecDeque::with_capacity(64);
         while let Ok(Some(line)) = lines.next_line().await {
             if !line.trim().is_empty() {
-                collected.push(line);
+                if collected.len() >= 100 {
+                    collected.pop_front();
+                }
+                collected.push_back(line);
             }
         }
-        collected.join("\n")
+        collected.into_iter().collect::<Vec<_>>().join("\n")
     });
 
     let mut stdout_lines = BufReader::new(stdout).lines();
     let mut last_filepath: Option<String> = None;
 
-    loop {
-        let next_line = if let Some(ref notify) = cancel {
+    let dl_fut = async {
+        loop {
+            let next_line = if let Some(ref notify) = cancel {
+                tokio::select! {
+                    _ = notify.notified() => {
+                        crate::cache::kill_child_tree(&mut child).await;
+                        anyhow::bail!("CANCELLED");
+                    }
+                    res = stdout_lines.next_line() => res?,
+                }
+            } else {
+                stdout_lines.next_line().await?
+            };
+
+            let Some(line) = next_line else {
+                break;
+            };
+
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Some(rest) = trimmed.strip_prefix("PROGRESS:") {
+                let parts: Vec<&str> = rest.split('|').map(str::trim).collect();
+                let pct = parts.first().copied().unwrap_or("...");
+                let speed = parts.get(1).copied().unwrap_or("");
+                let eta = parts.get(2).copied().unwrap_or("");
+                let dl = parts.get(3).copied().unwrap_or("");
+                let total = parts.get(4).copied().unwrap_or("");
+
+                let mut segs = vec![pct.to_string()];
+                if !dl.is_empty() && dl != "N/A" && !total.is_empty() && total != "N/A" {
+                    segs.push(format!("{dl} / {total}"));
+                }
+                if !speed.is_empty() && speed != "N/A" && speed != "Unknown" {
+                    segs.push(format!("Tốc độ: {speed}"));
+                }
+                if !eta.is_empty() && eta != "N/A" && eta != "Unknown" {
+                    segs.push(format!("Còn {eta}"));
+                }
+                on_progress(segs.join(" · "));
+            } else {
+                last_filepath = Some(trimmed.to_string());
+            }
+        }
+
+        let status = if let Some(ref notify) = cancel {
             tokio::select! {
                 _ = notify.notified() => {
-                    let _ = child.kill().await;
-                    let _ = child.wait().await;
+                    crate::cache::kill_child_tree(&mut child).await;
                     anyhow::bail!("CANCELLED");
                 }
-                res = stdout_lines.next_line() => res?,
+                res = child.wait() => res?,
             }
         } else {
-            stdout_lines.next_line().await?
+            child.wait().await?
         };
+        Ok::<_, anyhow::Error>(status)
+    };
 
-        let Some(line) = next_line else {
-            break;
-        };
-
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
+    let status = match tokio::time::timeout(DOWNLOAD_TIMEOUT, dl_fut).await {
+        Ok(Ok(st)) => st,
+        Ok(Err(e)) => {
+            crate::cache::kill_child_tree(&mut child).await;
+            stderr_handle.abort();
+            return Err(e);
         }
-        if let Some(rest) = trimmed.strip_prefix("PROGRESS:") {
-            let parts: Vec<&str> = rest.split('|').map(str::trim).collect();
-            let pct = parts.first().copied().unwrap_or("...");
-            let speed = parts.get(1).copied().unwrap_or("");
-            let eta = parts.get(2).copied().unwrap_or("");
-            let dl = parts.get(3).copied().unwrap_or("");
-            let total = parts.get(4).copied().unwrap_or("");
-
-            let mut segs = vec![pct.to_string()];
-            if !dl.is_empty() && dl != "N/A" && !total.is_empty() && total != "N/A" {
-                segs.push(format!("{dl} / {total}"));
-            }
-            if !speed.is_empty() && speed != "N/A" && speed != "Unknown" {
-                segs.push(format!("Tốc độ: {speed}"));
-            }
-            if !eta.is_empty() && eta != "N/A" && eta != "Unknown" {
-                segs.push(format!("Còn {eta}"));
-            }
-            on_progress(segs.join(" · "));
-        } else {
-            last_filepath = Some(trimmed.to_string());
+        Err(_) => {
+            crate::cache::kill_child_tree(&mut child).await;
+            stderr_handle.abort();
+            anyhow::bail!(
+                "TIMEOUT: yt-dlp tải video vượt quá {} phút",
+                DOWNLOAD_TIMEOUT.as_secs() / 60
+            );
         }
-    }
-
-    let status = child.wait().await?;
+    };
     let stderr_text = stderr_handle.await.unwrap_or_default();
 
     if !status.success() {
@@ -227,15 +277,31 @@ where
             let _ = tokio::fs::remove_file(&v_tmp).await;
             return Err(e);
         }
-        let mux = Command::new("ffmpeg")
+        let mut mux_cmd = Command::new("ffmpeg");
+        mux_cmd
             .args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
             .arg(&v_tmp)
             .arg("-i")
             .arg(&a_tmp)
             .args(["-c", "copy"])
             .arg(&path)
-            .output()
-            .await;
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let mux = match mux_cmd.spawn() {
+            Ok(child) => match tokio::time::timeout(MUX_TIMEOUT, child.wait_with_output()).await {
+                Ok(res) => res,
+                Err(_) => {
+                    let _ = tokio::fs::remove_file(&v_tmp).await;
+                    let _ = tokio::fs::remove_file(&a_tmp).await;
+                    anyhow::bail!(
+                        "TIMEOUT: ffmpeg ghép audio/video vượt quá {} phút",
+                        MUX_TIMEOUT.as_secs() / 60
+                    );
+                }
+            },
+            Err(e) => Err(e),
+        };
         let _ = tokio::fs::remove_file(&v_tmp).await;
         let _ = tokio::fs::remove_file(&a_tmp).await;
         match mux {
@@ -259,22 +325,27 @@ where
 }
 
 async fn has_video_stream(path: &Path) -> bool {
-    let out = Command::new("ffprobe")
-        .args([
-            "-v",
-            "error",
-            "-select_streams",
-            "v",
-            "-show_entries",
-            "stream=index",
-            "-of",
-            "csv=p=0",
-        ])
-        .arg(path)
-        .output()
-        .await;
-    match out {
-        Ok(o) if o.status.success() => !String::from_utf8_lossy(&o.stdout).trim().is_empty(),
+    let mut cmd = Command::new("ffprobe");
+    cmd.args([
+        "-v",
+        "error",
+        "-select_streams",
+        "v",
+        "-show_entries",
+        "stream=index",
+        "-of",
+        "csv=p=0",
+    ])
+    .arg(path)
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null())
+    .kill_on_drop(true);
+
+    let Ok(child) = cmd.spawn() else {
+        return true;
+    };
+    match tokio::time::timeout(FFPROBE_TIMEOUT, child.wait_with_output()).await {
+        Ok(Ok(o)) if o.status.success() => !String::from_utf8_lossy(&o.stdout).trim().is_empty(),
         _ => true,
     }
 }
@@ -291,9 +362,14 @@ where
 {
     use tokio::io::AsyncWriteExt;
 
-    let client = reqwest::Client::builder()
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-        .build()?;
+    static DIRECT_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    let client = DIRECT_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(30))
+            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    });
 
     let mut resp = client
         .get(stream_url)

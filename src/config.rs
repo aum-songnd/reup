@@ -25,6 +25,8 @@ pub struct AppConfig {
     pub scheduler: SchedulerConfig,
     #[serde(default)]
     pub video_process: VideoProcessConfig,
+    #[serde(default)]
+    pub cache: CacheConfig,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -51,9 +53,52 @@ pub struct SchedulerConfig {
     /// Số video được tải trước cùng lúc trong hàng đợi
     #[serde(default = "default_max_concurrent_downloads")]
     pub max_concurrent_downloads: usize,
+    /// Số video được xử lý FFmpeg đồng thời
+    #[serde(default = "default_max_concurrent_processes")]
+    pub max_concurrent_processes: usize,
+    /// Số video được upload lên Facebook đồng thời
+    #[serde(default = "default_max_concurrent_uploads")]
+    pub max_concurrent_uploads: usize,
+    /// Số job tối đa đang ở trạng thái đã tải / đang xử lý trước khi áp dụng backpressure
+    #[serde(default = "default_max_downloaded_queue")]
+    pub max_downloaded_queue: usize,
+    /// Số job tối đa đang ở trạng thái sẵn sàng / đang đăng trước khi áp dụng backpressure
+    #[serde(default = "default_max_ready_queue")]
+    pub max_ready_queue: usize,
     /// Tự động đẩy bài hẹn giờ lên mục "Đã lên lịch" của Facebook ngay khi tải xong (nếu giờ hẹn từ +11 phút đến +29 ngày)
     #[serde(default = "default_true")]
     pub schedule_on_facebook: bool,
+    /// Thời gian chờ tối đa (giây) để worker hoàn tất an toàn khi shutdown trước khi thu hồi tiến trình con
+    #[serde(default = "default_shutdown_timeout_secs")]
+    pub shutdown_timeout_secs: u64,
+    /// Giới hạn số task tải được tiếp nhận tối đa (0 = tự động = 2x max_concurrent_downloads)
+    #[serde(default)]
+    pub max_admitted_downloads: usize,
+    /// Giới hạn số task encode được tiếp nhận tối đa (0 = tự động = 2x max_concurrent_processes)
+    #[serde(default)]
+    pub max_admitted_processes: usize,
+    /// Giới hạn số task upload được tiếp nhận tối đa (0 = tự động = 2x max_concurrent_uploads)
+    #[serde(default)]
+    pub max_admitted_uploads: usize,
+}
+
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
+pub struct CacheConfig {
+    /// Dung lượng cache tối đa (bytes), mặc định 10 GB
+    #[serde(default = "default_max_cache_bytes")]
+    pub max_cache_bytes: u64,
+    /// Dung lượng ổ cứng trống tối thiểu (bytes), mặc định 5 GB
+    #[serde(default = "default_min_free_disk_bytes")]
+    pub min_free_disk_bytes: u64,
+    /// Thời gian giữ cache không sử dụng (giờ), mặc định 48 giờ
+    #[serde(default = "default_cache_ttl_hours")]
+    pub ttl_hours: u64,
+    /// Chu kỳ dọn cache (giây), mặc định 30 phút
+    #[serde(default = "default_cache_cleanup_interval_secs")]
+    pub cleanup_interval_secs: u64,
+    /// Dung lượng dự trữ mặc định khi tải video nếu thiếu metadata (bytes, mặc định 200 MiB)
+    #[serde(default = "default_download_reserve_bytes")]
+    pub default_download_reserve_bytes: u64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -70,8 +115,9 @@ pub struct VideoProcessConfig {
     /// Xóa toàn bộ metadata/chapters gốc của video
     #[serde(default = "default_true")]
     pub strip_metadata: bool,
-    /// Re-encode lại video/audio (libx264 + aac)
+    /// Re-encode lại video/audio (giữ lại để tương thích ngược với config cũ; tool tự động bỏ qua encode nếu không chỉnh sửa video)
     #[serde(default = "default_true")]
+    #[allow(dead_code)]
     pub reencode: bool,
     /// Chỉ số chất lượng libx264 (thấp hơn = nét hơn, mặc định 23)
     #[serde(default = "default_crf")]
@@ -109,6 +155,15 @@ pub struct VideoProcessConfig {
     /// Khoảng cách lề (pixel) cho logo
     #[serde(default = "default_logo_margin")]
     pub logo_margin: u32,
+    /// Số luồng FFmpeg CPU tối đa (0 = tự động giới hạn hợp lý)
+    #[serde(default)]
+    pub ffmpeg_threads: usize,
+    /// Số phiên encode GPU đồng thời tối đa
+    #[serde(default = "default_one")]
+    pub max_concurrent_gpu_encodes: usize,
+    /// Số phiên fallback CPU đồng thời tối đa khi GPU lỗi
+    #[serde(default = "default_one")]
+    pub max_concurrent_cpu_fallbacks: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -129,6 +184,7 @@ impl Default for AppConfig {
             facebook: FacebookConfig::default(),
             scheduler: SchedulerConfig::default(),
             video_process: VideoProcessConfig::default(),
+            cache: CacheConfig::default(),
         }
     }
 }
@@ -151,7 +207,27 @@ impl Default for SchedulerConfig {
             cleanup_after_upload: false,
             concurrent_fragments: default_concurrent_fragments(),
             max_concurrent_downloads: default_max_concurrent_downloads(),
+            max_concurrent_processes: default_max_concurrent_processes(),
+            max_concurrent_uploads: default_max_concurrent_uploads(),
+            max_downloaded_queue: default_max_downloaded_queue(),
+            max_ready_queue: default_max_ready_queue(),
             schedule_on_facebook: true,
+            shutdown_timeout_secs: default_shutdown_timeout_secs(),
+            max_admitted_downloads: 0,
+            max_admitted_processes: 0,
+            max_admitted_uploads: 0,
+        }
+    }
+}
+
+impl Default for CacheConfig {
+    fn default() -> Self {
+        Self {
+            max_cache_bytes: default_max_cache_bytes(),
+            min_free_disk_bytes: default_min_free_disk_bytes(),
+            ttl_hours: default_cache_ttl_hours(),
+            cleanup_interval_secs: default_cache_cleanup_interval_secs(),
+            default_download_reserve_bytes: default_download_reserve_bytes(),
         }
     }
 }
@@ -176,6 +252,9 @@ impl Default for VideoProcessConfig {
             logo_position: default_logo_position(),
             logo_opacity: default_logo_opacity(),
             logo_margin: default_logo_margin(),
+            ffmpeg_threads: 0,
+            max_concurrent_gpu_encodes: 1,
+            max_concurrent_cpu_fallbacks: 1,
         }
     }
 }
@@ -229,6 +308,46 @@ fn default_max_concurrent_downloads() -> usize {
     3
 }
 
+fn default_max_concurrent_processes() -> usize {
+    1
+}
+
+fn default_max_concurrent_uploads() -> usize {
+    2
+}
+
+fn default_max_downloaded_queue() -> usize {
+    10
+}
+
+fn default_max_ready_queue() -> usize {
+    20
+}
+
+fn default_max_cache_bytes() -> u64 {
+    10 * 1024 * 1024 * 1024
+}
+
+fn default_min_free_disk_bytes() -> u64 {
+    5 * 1024 * 1024 * 1024
+}
+
+fn default_cache_ttl_hours() -> u64 {
+    48
+}
+
+fn default_cache_cleanup_interval_secs() -> u64 {
+    30 * 60
+}
+
+fn default_shutdown_timeout_secs() -> u64 {
+    15
+}
+
+fn default_download_reserve_bytes() -> u64 {
+    200 * 1024 * 1024
+}
+
 fn default_ffmpeg_path() -> String {
     "ffmpeg".to_string()
 }
@@ -267,6 +386,10 @@ fn default_logo_opacity() -> f64 {
 
 fn default_logo_margin() -> u32 {
     20
+}
+
+fn default_one() -> usize {
+    1
 }
 
 impl AppConfig {

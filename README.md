@@ -71,7 +71,22 @@ Douyin chặn `yt-dlp` bằng `a_bogus` / 403 trên API web, nên luồng Douyin
      cleanup_after_upload = true
      concurrent_fragments = 8
      max_concurrent_downloads = 3
+     max_concurrent_processes = 1
+     max_concurrent_uploads = 2
+     max_downloaded_queue = 10
+     max_ready_queue = 20
      schedule_on_facebook = true
+     shutdown_timeout_secs = 15
+     max_admitted_downloads = 0
+     max_admitted_processes = 0
+     max_admitted_uploads = 0
+
+     [cache]
+     max_cache_bytes = 10737418240
+     min_free_disk_bytes = 5368709120
+     ttl_hours = 48
+     cleanup_interval_secs = 1800
+     default_download_reserve_bytes = 209715200
 
      [video_process]
      enabled = true
@@ -125,3 +140,12 @@ cargo run -- upload-now 1
 cargo run -- retry 1 --at now
 cargo run -- cancel 2
 ```
+
+## 4. Độ ổn định & Phục hồi sự cố
+
+- **Kiểm soát tiếp nhận & hàng đợi**: Giới hạn số task được tiếp nhận riêng với số tiến trình tải/encode/upload thực sự chạy (`max_admitted_*` và `max_concurrent_*`), tính cả job đang xử lý vào giới hạn hàng đợi đầu ra (`max_downloaded_queue`, `max_ready_queue`). Job chờ cache do job khác xây không giữ slot thực thi.
+- **Hủy job tức thì**: Hủy job đang chờ slot, chờ cache hoặc chờ retry sẽ thoát ngay lập tức, giải phóng slot, reservation và cache ref mà không làm hỏng job khác dùng chung cache.
+- **Dự trữ dung lượng ổ cứng nguyên tử**: Kiểm tra và cấp phát reservation theo ổ đĩa thực tế, tự động điều chỉnh theo dung lượng đã ghi xuống đĩa để tránh cấp trùng; thiếu dung lượng sẽ tạm hoãn và tự tiếp tục khi trống chỗ.
+- **Processed Cache theo nội dung gốc**: Tính SHA-256 streaming cho file gốc và đưa vào khóa processed cache cùng cấu hình xử lý và hash logo; xác minh nhanh qua metadata cache để tránh gọi `ffprobe` lặp lại khi nhiều Fanpage dùng chung video, đồng thời phân biệt rõ file hỏng với lỗi tạm thời của `ffprobe`.
+- **Chống đăng trùng & nhất quán DB**: Lưu `fb_video_id`, phiên upload và trạng thái `fb_finish_attempted` vào SQLite trước bước `finish`; nếu mất phản hồi hoặc khởi động lại, job chuyển sang `verifying` để đối chiếu trạng thái trên Facebook trước khi cho phép thử lại.
+- **Graceful Shutdown**: Khi nhận tín hiệu dừng (`Ctrl+C` / `SIGTERM`), ngừng nhận job mới, chờ các task đang chạy tối đa `shutdown_timeout_secs` giây rồi thu hồi cây tiến trình con (`yt-dlp`, `ffmpeg`) nếu quá hạn, giữ nguyên trạng thái phục hồi khi khởi động lại.

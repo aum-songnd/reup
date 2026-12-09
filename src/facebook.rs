@@ -5,6 +5,9 @@ use reqwest::multipart;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tracing::{debug, info, warn};
 
@@ -78,14 +81,199 @@ struct ReelUploadStatusResponse {
     success: bool,
 }
 
+#[derive(Debug, Clone)]
+pub struct FbVideoCheckStatus {
+    pub exists: bool,
+    pub published: bool,
+    pub scheduled: bool,
+    pub processing: bool,
+    pub errored: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FbErrorKind {
+    TokenExpired,
+    RateLimit { retry_after_secs: Option<u64> },
+    Transient,
+    Permanent,
+}
+
+/// Phân loại lỗi Facebook Graph API / mạng để scheduler quyết định retry, backoff hay tạm dừng Fanpage.
+pub fn classify_fb_error(err_msg: &str) -> FbErrorKind {
+    let lower = err_msg.to_ascii_lowercase();
+    let retry_after_secs = extract_retry_after_secs(err_msg);
+
+    if lower.contains("code=some(190)")
+        || lower.contains("code=some(102)")
+        || lower.contains("access token has expired")
+        || lower.contains("error validating access token")
+        || lower.contains("invalid oauth access token")
+    {
+        return FbErrorKind::TokenExpired;
+    }
+
+    if lower.contains("http 429")
+        || lower.contains("code=some(4)")
+        || lower.contains("code=some(17)")
+        || lower.contains("code=some(32)")
+        || lower.contains("code=some(368)")
+        || lower.contains("code=some(613)")
+        || lower.contains("1390008")
+        || lower.contains("spam")
+        || lower.contains("rate limit")
+        || lower.contains("too many")
+    {
+        return FbErrorKind::RateLimit { retry_after_secs };
+    }
+
+    if lower.contains("http 5")
+        || lower.contains("timeout")
+        || lower.contains("timed out")
+        || lower.contains("stall")
+        || lower.contains("connection")
+        || lower.contains("reset by peer")
+        || lower.contains("broken pipe")
+        || lower.contains("unexpectedeof")
+        || lower.contains("bị cắt ngắn")
+        || lower.contains("upload_phase=transfer")
+        || lower.contains("error sending request")
+    {
+        return FbErrorKind::Transient;
+    }
+
+    FbErrorKind::Permanent
+}
+
+fn extract_retry_after_secs(msg: &str) -> Option<u64> {
+    let idx = msg.find("retry_after=")?;
+    let rest = &msg[idx + "retry_after=".len()..];
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse::<u64>().ok()
+}
+
+fn shared_http_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(20))
+            .timeout(Duration::from_secs(3600))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    })
+}
+
+fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+const STREAM_CHUNK_SIZE: usize = 256 * 1024; // 256 KiB buffer
+const STALL_TIMEOUT: Duration = Duration::from_secs(90);
+const TOTAL_UPLOAD_TIMEOUT: Duration = Duration::from_secs(3600);
+
+/// Tạo `reqwest::Body` đọc tuần tự từng buffer nhỏ từ ổ cứng với backpressure tự nhiên,
+/// phát hiện EOF sớm và cập nhật `last_progress` để theo dõi stall timeout.
+fn stream_file_range<F>(
+    file: tokio::fs::File,
+    remaining: u64,
+    last_progress: Arc<AtomicU64>,
+    on_bytes: F,
+) -> reqwest::Body
+where
+    F: FnMut(u64) + Send + 'static,
+{
+    struct StreamState<F> {
+        file: tokio::fs::File,
+        remaining: u64,
+        sent: u64,
+        buf: Vec<u8>,
+        last_progress: Arc<AtomicU64>,
+        on_bytes: F,
+    }
+
+    let state = StreamState {
+        file,
+        remaining,
+        sent: 0,
+        buf: vec![0u8; STREAM_CHUNK_SIZE],
+        last_progress,
+        on_bytes,
+    };
+
+    let stream = futures_util::stream::unfold(state, |mut st| async move {
+        if st.remaining == 0 {
+            return None;
+        }
+        let to_read = (st.remaining as usize).min(st.buf.len());
+        match st.file.read(&mut st.buf[..to_read]).await {
+            Ok(0) => {
+                let missing = st.remaining;
+                st.remaining = 0;
+                Some((
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        format!("EOF sớm khi đang stream upload: thiếu {missing} bytes"),
+                    )),
+                    st,
+                ))
+            }
+            Ok(n) => {
+                st.remaining -= n as u64;
+                st.sent += n as u64;
+                st.last_progress.store(now_millis(), Ordering::Relaxed);
+                (st.on_bytes)(st.sent);
+                let chunk = bytes::Bytes::copy_from_slice(&st.buf[..n]);
+                Some((Ok::<bytes::Bytes, std::io::Error>(chunk), st))
+            }
+            Err(e) => Some((Err(e), st)),
+        }
+    });
+
+    reqwest::Body::wrap_stream(stream)
+}
+
+async fn send_with_stall_timeout<T, Fut>(
+    fut: Fut,
+    last_progress: &AtomicU64,
+    stall_timeout: Duration,
+    total_timeout: Duration,
+) -> Result<T>
+where
+    Fut: std::future::Future<Output = std::result::Result<T, reqwest::Error>>,
+{
+    let started = tokio::time::Instant::now();
+    tokio::pin!(fut);
+    let mut ticker = tokio::time::interval(Duration::from_secs(5));
+    ticker.tick().await;
+
+    loop {
+        tokio::select! {
+            res = &mut fut => {
+                return res.context("Lỗi kết nối khi gửi dữ liệu lên Facebook");
+            }
+            _ = ticker.tick() => {
+                if started.elapsed() >= total_timeout {
+                    anyhow::bail!("TIMEOUT: Tổng thời gian upload vượt quá {} giây", total_timeout.as_secs());
+                }
+                let last = last_progress.load(Ordering::Relaxed);
+                let idle_ms = now_millis().saturating_sub(last);
+                if idle_ms >= stall_timeout.as_millis() as u64 {
+                    anyhow::bail!("TIMEOUT: Kết nối upload bị treo (không có tiến độ trong {} giây)", stall_timeout.as_secs());
+                }
+            }
+        }
+    }
+}
+
 impl FacebookClient {
     pub fn new(creds: FacebookCredentials, cfg: FacebookConfig) -> Self {
-        let http = reqwest::Client::builder()
-            .connect_timeout(std::time::Duration::from_secs(20))
-            .timeout(std::time::Duration::from_secs(180))
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
-        Self { http, creds, cfg }
+        Self {
+            http: shared_http_client().clone(),
+            creds,
+            cfg,
+        }
     }
 
     fn graph_url(&self, path: &str) -> String {
@@ -124,11 +312,7 @@ impl FacebookClient {
 
     /// Xác thực Page ID + Token (hỗ trợ cả Page Token lẫn System User Token để tự lấy Page Token).
     pub async fn resolve_page(api_version: &str, page_id: &str, raw_token: &str) -> Result<PageInfo> {
-        let http = reqwest::Client::builder()
-            .connect_timeout(std::time::Duration::from_secs(20))
-            .timeout(std::time::Duration::from_secs(30))
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
+        let http = shared_http_client();
 
         let url = format!("https://graph.facebook.com/{api_version}/{page_id}");
         let resp = http
@@ -180,11 +364,7 @@ impl FacebookClient {
         if let Some(parent) = dest_png.parent() {
             tokio::fs::create_dir_all(parent).await?;
         }
-        let http = reqwest::Client::builder()
-            .connect_timeout(std::time::Duration::from_secs(15))
-            .timeout(std::time::Duration::from_secs(30))
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
+        let http = shared_http_client();
 
         let url = format!("https://graph.facebook.com/{api_version}/{page_id}/picture");
         let resp = http
@@ -226,6 +406,7 @@ impl FacebookClient {
                 "1",
             ])
             .arg(dest_png)
+            .kill_on_drop(true)
             .output()
             .await;
 
@@ -244,18 +425,89 @@ impl FacebookClient {
         }
     }
 
-    /// Upload video lên Fanpage bằng giao thức Resumable Upload (3 bước: start -> transfer -> finish).
-    /// Nếu `scheduled_publish_time` là `Some(unix_ts)`, video sẽ được lên lịch thẳng trên Facebook.
-    pub async fn upload_video<F>(
+    /// Kiểm tra trạng thái video/reel trên Facebook theo `video_id` để tránh đăng trùng sau sự cố.
+    pub async fn check_video_status(&self, video_id: &str) -> Result<FbVideoCheckStatus> {
+        let url = self.graph_url(video_id);
+        let resp = self
+            .http
+            .get(&url)
+            .query(&[
+                ("fields", "published,status"),
+                ("access_token", &self.creds.access_token),
+            ])
+            .send()
+            .await
+            .context("Không thể kiểm tra trạng thái video trên Facebook")?;
+
+        let status = resp.status();
+        if !status.is_success() {
+            let body = resp.text().await.unwrap_or_default();
+            if status.as_u16() == 404 || body.contains("\"code\":100") || body.contains("\"code\":803") {
+                return Ok(FbVideoCheckStatus {
+                    exists: false,
+                    published: false,
+                    scheduled: false,
+                    processing: false,
+                    errored: false,
+                });
+            }
+            return Err(format_graph_error(status.as_u16(), &body));
+        }
+
+        let val: serde_json::Value = resp.json().await.unwrap_or_default();
+        let published = val
+            .get("published")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let pub_status = val
+            .get("status")
+            .and_then(|s| s.get("publishing_phase"))
+            .and_then(|p| p.get("publish_status"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let video_status = val
+            .get("status")
+            .and_then(|s| s.get("video_status"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+
+        let is_scheduled = pub_status == "scheduled";
+        let is_published = !is_scheduled && (published || pub_status == "published" || video_status == "ready");
+        let is_errored = pub_status == "error" || pub_status == "expired" || video_status == "error";
+        let is_processing = !is_scheduled
+            && !is_published
+            && !is_errored
+            && (pub_status == "in_progress"
+                || pub_status == "uploading"
+                || video_status == "processing"
+                || video_status == "uploading");
+
+        Ok(FbVideoCheckStatus {
+            exists: val.get("id").is_some() || !pub_status.is_empty() || !video_status.is_empty(),
+            published: is_published,
+            scheduled: is_scheduled,
+            processing: is_processing,
+            errored: is_errored,
+        })
+    }
+
+    /// Upload video lên Fanpage bằng giao thức Resumable Upload (3 bước: start -> transfer -> finish)
+    /// sử dụng streaming đọc từng buffer nhỏ từ ổ cứng, hỗ trợ phục hồi phiên và timeout theo tiến độ.
+    pub async fn upload_video<F, S, B>(
         &self,
         video_path: &Path,
         title: &str,
         description: &str,
         scheduled_publish_time: Option<i64>,
+        resume_session: Option<(&str, &str)>,
         mut on_progress: F,
+        mut on_session: S,
+        mut on_before_finish: B,
     ) -> Result<String>
     where
         F: FnMut(String) + Send,
+        S: FnMut(&str, &str) -> Result<()> + Send,
+        B: FnMut() -> Result<()> + Send,
     {
         let metadata = tokio::fs::metadata(video_path)
             .await
@@ -266,70 +518,101 @@ impl FacebookClient {
         }
 
         let endpoint = self.graph_video_url(&format!("{}/videos", self.creds.page_id));
-
-        // 1. START
-        info!(
-            "Bắt đầu upload video lên Fanpage {} ({} bytes)...",
-            self.creds.page_id, file_size
-        );
-        let start_resp = self
-            .http
-            .post(&endpoint)
-            .form(&[
-                ("upload_phase", "start"),
-                ("file_size", &file_size.to_string()),
-                ("access_token", &self.creds.access_token),
-            ])
-            .send()
-            .await
-            .context("Lỗi khi gọi upload_phase=start")?;
-
-        let start_status = start_resp.status();
-        let start_body = start_resp.text().await?;
-        if !start_status.is_success() {
-            return Err(format_graph_error(start_status.as_u16(), &start_body));
-        }
-
-        let start_data: StartUploadResponse = serde_json::from_str(&start_body)
-            .context("Không parse được phản hồi upload_phase=start")?;
-        let session_id = start_data.upload_session_id;
-        let video_id = start_data.video_id;
-
-        let mut start_offset = parse_offset(&start_data.start_offset)?;
-        let mut end_offset = parse_offset(&start_data.end_offset)?;
-
-        // 2. TRANSFER
-        let mut file = tokio::fs::File::open(video_path)
-            .await
-            .with_context(|| format!("Không thể mở file: {}", video_path.display()))?;
-
         let max_chunk = self.cfg.chunk_size_bytes.max(1024 * 1024) as u64;
 
+        let mut resumed = false;
+        let (mut video_id, mut session_id, mut start_offset, mut end_offset) =
+            if let Some((prev_vid, prev_sess)) = resume_session {
+                if let Some((sess_id, off_str)) = prev_sess.split_once('|') {
+                    if let Ok(off) = off_str.parse::<u64>() {
+                        if off > 0 && off <= file_size && !sess_id.is_empty() && !prev_vid.is_empty() {
+                            resumed = true;
+                            info!(
+                                "Thử phục hồi phiên upload video {} từ offset {}/{}...",
+                                prev_vid, off, file_size
+                            );
+                            (
+                                prev_vid.to_string(),
+                                sess_id.to_string(),
+                                off,
+                                (off + max_chunk).min(file_size),
+                            )
+                        } else {
+                            (String::new(), String::new(), 0, 0)
+                        }
+                    } else {
+                        (String::new(), String::new(), 0, 0)
+                    }
+                } else {
+                    (String::new(), String::new(), 0, 0)
+                }
+            } else {
+                (String::new(), String::new(), 0, 0)
+            };
+
+        if !resumed {
+            // 1. START
+            info!(
+                "Bắt đầu upload video lên Fanpage {} ({} bytes)...",
+                self.creds.page_id, file_size
+            );
+            let start_resp = self
+                .http
+                .post(&endpoint)
+                .timeout(Duration::from_secs(60))
+                .form(&[
+                    ("upload_phase", "start"),
+                    ("file_size", &file_size.to_string()),
+                    ("access_token", &self.creds.access_token),
+                ])
+                .send()
+                .await
+                .context("Lỗi khi gọi upload_phase=start")?;
+
+            let start_status = start_resp.status();
+            let retry_after = parse_retry_after_header(start_resp.headers());
+            let start_body = start_resp.text().await?;
+            if !start_status.is_success() {
+                return Err(format_graph_error_with_retry(start_status.as_u16(), retry_after, &start_body));
+            }
+
+            let start_data: StartUploadResponse = serde_json::from_str(&start_body)
+                .context("Không parse được phản hồi upload_phase=start")?;
+            session_id = start_data.upload_session_id;
+            video_id = start_data.video_id;
+            start_offset = parse_offset(&start_data.start_offset)?;
+            end_offset = parse_offset(&start_data.end_offset)?;
+            on_session(&video_id, &format!("{session_id}|{start_offset}"))?;
+        }
+
+        // 2. TRANSFER (streaming từng buffer 256 KiB cho mỗi chunk)
         while start_offset < file_size {
             let chunk_end = end_offset.min(start_offset + max_chunk).min(file_size);
             if chunk_end <= start_offset {
                 break;
             }
-            let len = (chunk_end - start_offset) as usize;
-            let mut buffer = vec![0u8; len];
-
+            let len = chunk_end - start_offset;
+            let mut file = tokio::fs::File::open(video_path)
+                .await
+                .with_context(|| format!("Không thể mở file: {}", video_path.display()))?;
             file.seek(std::io::SeekFrom::Start(start_offset)).await?;
-            file.read_exact(&mut buffer).await?;
 
-            let pct = (chunk_end as f64 / file_size as f64) * 100.0;
+            let send_pct = ((start_offset as f64 / file_size as f64) * 100.0).min(99.0);
             on_progress(format!(
-                "Video: {pct:.1}% ({:.1}MB / {:.1}MB)",
-                chunk_end as f64 / (1024.0 * 1024.0),
+                "Video: đang gửi {send_pct:.1}% ({:.1}MB / {:.1}MB)",
+                start_offset as f64 / (1024.0 * 1024.0),
                 file_size as f64 / (1024.0 * 1024.0)
             ));
             debug!(
-                "Đang tải chunk {}-{} / {} ({pct:.1}%)",
+                "Đang stream chunk {}-{} / {} ({send_pct:.1}%)",
                 start_offset,
                 chunk_end,
                 file_size,
             );
 
-            let part = multipart::Part::bytes(buffer)
+            let last_progress = Arc::new(AtomicU64::new(now_millis()));
+            let body = stream_file_range(file, len, Arc::clone(&last_progress), |_| {});
+            let part = multipart::Part::stream_with_length(body, len)
                 .file_name("chunk.mp4")
                 .mime_str("video/mp4")?;
 
@@ -340,18 +623,20 @@ impl FacebookClient {
                 .text("access_token", self.creds.access_token.clone())
                 .part("video_file_chunk", part);
 
-            let transfer_resp = self
-                .http
-                .post(&endpoint)
-                .multipart(form)
-                .send()
-                .await
-                .context("Lỗi khi gọi upload_phase=transfer")?;
+            let transfer_resp = send_with_stall_timeout(
+                self.http.post(&endpoint).multipart(form).send(),
+                &last_progress,
+                STALL_TIMEOUT,
+                TOTAL_UPLOAD_TIMEOUT,
+            )
+            .await
+            .context("Lỗi khi gọi upload_phase=transfer")?;
 
             let t_status = transfer_resp.status();
+            let retry_after = parse_retry_after_header(transfer_resp.headers());
             let t_body = transfer_resp.text().await?;
             if !t_status.is_success() {
-                return Err(format_graph_error(t_status.as_u16(), &t_body));
+                return Err(format_graph_error_with_retry(t_status.as_u16(), retry_after, &t_body));
             }
 
             let t_data: TransferUploadResponse = serde_json::from_str(&t_body)
@@ -371,9 +656,19 @@ impl FacebookClient {
             } else {
                 (start_offset + max_chunk).min(file_size)
             };
+
+            on_session(&video_id, &format!("{session_id}|{start_offset}"))?;
+            let confirmed_pct = ((start_offset as f64 / file_size as f64) * 100.0).min(99.9);
+            on_progress(format!(
+                "Video: {confirmed_pct:.1}% đã xác nhận ({:.1}MB / {:.1}MB)",
+                start_offset as f64 / (1024.0 * 1024.0),
+                file_size as f64 / (1024.0 * 1024.0)
+            ));
         }
 
         // 3. FINISH
+        on_before_finish()?;
+        on_progress("Đang chờ Facebook xác nhận Video...".to_string());
         info!("Đang hoàn tất đăng video (video_id={video_id})...");
         let sched_str = scheduled_publish_time.map(|ts| ts.to_string());
         let mut finish_form = vec![
@@ -391,15 +686,17 @@ impl FacebookClient {
         let finish_resp = self
             .http
             .post(&endpoint)
+            .timeout(Duration::from_secs(90))
             .form(&finish_form)
             .send()
             .await
             .context("Lỗi khi gọi upload_phase=finish")?;
 
         let f_status = finish_resp.status();
+        let retry_after = parse_retry_after_header(finish_resp.headers());
         let f_body = finish_resp.text().await?;
         if !f_status.is_success() {
-            return Err(format_graph_error(f_status.as_u16(), &f_body));
+            return Err(format_graph_error_with_retry(f_status.as_u16(), retry_after, &f_body));
         }
 
         let finish_data: FinishUploadResponse = serde_json::from_str(&f_body)
@@ -411,14 +708,23 @@ impl FacebookClient {
         Ok(video_id)
     }
 
-    /// Upload video dưới dạng Facebook Reels thông qua endpoint `/{page_id}/video_reels`.
-    /// Nếu `scheduled_publish_time` là `Some(unix_ts)`, Reel sẽ được lên lịch thẳng trên Facebook.
-    pub async fn upload_reel(
+    /// Upload video dưới dạng Facebook Reels thông qua endpoint `/{page_id}/video_reels`
+    /// bằng streaming trực tiếp từ ổ cứng, hỗ trợ phục hồi offset từ `rupload.facebook.com`.
+    pub async fn upload_reel<F, S, B>(
         &self,
         video_path: &Path,
         description: &str,
         scheduled_publish_time: Option<i64>,
-    ) -> Result<String> {
+        resume_session: Option<(&str, &str)>,
+        mut on_progress: F,
+        mut on_session: S,
+        mut on_before_finish: B,
+    ) -> Result<String>
+    where
+        F: FnMut(String) + Send + 'static,
+        S: FnMut(&str, &str) -> Result<()> + Send,
+        B: FnMut() -> Result<()> + Send,
+    {
         let metadata = tokio::fs::metadata(video_path)
             .await
             .with_context(|| format!("Không tìm thấy file video: {}", video_path.display()))?;
@@ -429,60 +735,132 @@ impl FacebookClient {
 
         let endpoint = self.graph_url(&format!("{}/video_reels", self.creds.page_id));
 
-        // 1. START REEL UPLOAD
-        info!(
-            "Bắt đầu upload Facebook Reel lên Fanpage {} ({} bytes)...",
-            self.creds.page_id, file_size
-        );
-        let start_resp = self
-            .http
-            .post(&endpoint)
-            .form(&[
-                ("upload_phase", "start"),
-                ("access_token", &self.creds.access_token),
-            ])
-            .send()
-            .await
-            .context("Lỗi khi gọi video_reels upload_phase=start")?;
-
-        let start_status = start_resp.status();
-        let start_body = start_resp.text().await?;
-        if !start_status.is_success() {
-            return Err(format_graph_error(start_status.as_u16(), &start_body));
+        // Thử phục hồi phiên upload Reel nếu có video_id + upload_url từ lần trước
+        let mut start_data: Option<StartReelResponse> = None;
+        let mut resume_offset: u64 = 0;
+        if let Some((prev_vid, prev_url)) = resume_session {
+            if !prev_vid.is_empty() && prev_url.starts_with("http") {
+                if let Ok(resp) = self
+                    .http
+                    .get(prev_url)
+                    .timeout(Duration::from_secs(15))
+                    .header("Authorization", format!("OAuth {}", self.creds.access_token))
+                    .send()
+                    .await
+                {
+                    if resp.status().is_success() {
+                        if let Ok(val) = resp.json::<serde_json::Value>().await {
+                            if let Some(off) = val.get("offset").and_then(|v| v.as_u64()) {
+                                if off <= file_size {
+                                    info!(
+                                        "Phục hồi phiên upload Reel {} từ offset {}/{}...",
+                                        prev_vid, off, file_size
+                                    );
+                                    resume_offset = off;
+                                    start_data = Some(StartReelResponse {
+                                        video_id: prev_vid.to_string(),
+                                        upload_url: prev_url.to_string(),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
-        let start_data: StartReelResponse = serde_json::from_str(&start_body)
-            .context("Không parse được phản hồi video_reels upload_phase=start")?;
+        let start_data = match start_data {
+            Some(d) => d,
+            None => {
+                // 1. START REEL UPLOAD
+                info!(
+                    "Bắt đầu upload Facebook Reel lên Fanpage {} ({} bytes)...",
+                    self.creds.page_id, file_size
+                );
+                let start_resp = self
+                    .http
+                    .post(&endpoint)
+                    .timeout(Duration::from_secs(60))
+                    .form(&[
+                        ("upload_phase", "start"),
+                        ("access_token", &self.creds.access_token),
+                    ])
+                    .send()
+                    .await
+                    .context("Lỗi khi gọi video_reels upload_phase=start")?;
 
-        // 2. UPLOAD BINARY TO rupload.facebook.com
-        let bytes = tokio::fs::read(video_path)
+                let start_status = start_resp.status();
+                let retry_after = parse_retry_after_header(start_resp.headers());
+                let start_body = start_resp.text().await?;
+                if !start_status.is_success() {
+                    return Err(format_graph_error_with_retry(start_status.as_u16(), retry_after, &start_body));
+                }
+
+                let parsed: StartReelResponse = serde_json::from_str(&start_body)
+                    .context("Không parse được phản hồi video_reels upload_phase=start")?;
+                on_session(&parsed.video_id, &parsed.upload_url)?;
+                resume_offset = 0;
+                parsed
+            }
+        };
+
+        // 2. STREAM BINARY TO rupload.facebook.com
+        if resume_offset < file_size {
+            let mut file = tokio::fs::File::open(video_path)
+                .await
+                .with_context(|| format!("Không thể mở file video: {}", video_path.display()))?;
+            if resume_offset > 0 {
+                file.seek(std::io::SeekFrom::Start(resume_offset)).await?;
+            }
+            let remaining = file_size - resume_offset;
+
+            let total_mb = file_size as f64 / (1024.0 * 1024.0);
+            let mut last_pct: f64 = -1.0;
+            let last_progress = Arc::new(AtomicU64::new(now_millis()));
+            let stream_body = stream_file_range(file, remaining, Arc::clone(&last_progress), move |sent| {
+                let total_sent = resume_offset + sent;
+                let pct = ((total_sent as f64 / file_size as f64) * 100.0).min(99.0);
+                if pct - last_pct >= 1.0 || total_sent == file_size {
+                    last_pct = pct;
+                    on_progress(format!(
+                        "Reel: đang gửi {pct:.1}% ({:.1}MB / {total_mb:.1}MB)",
+                        total_sent as f64 / (1024.0 * 1024.0)
+                    ));
+                }
+            });
+
+            let upload_resp = send_with_stall_timeout(
+                self.http
+                    .post(&start_data.upload_url)
+                    .header("Authorization", format!("OAuth {}", self.creds.access_token))
+                    .header("offset", resume_offset.to_string())
+                    .header("file_size", file_size.to_string())
+                    .header("Content-Length", remaining.to_string())
+                    .body(stream_body)
+                    .send(),
+                &last_progress,
+                STALL_TIMEOUT,
+                TOTAL_UPLOAD_TIMEOUT,
+            )
             .await
-            .with_context(|| format!("Không thể đọc file video: {}", video_path.display()))?;
+            .context("Lỗi khi stream dữ liệu video tới upload_url của Reel")?;
 
-        let upload_resp = self
-            .http
-            .post(&start_data.upload_url)
-            .header("Authorization", format!("OAuth {}", self.creds.access_token))
-            .header("offset", "0")
-            .header("file_size", file_size.to_string())
-            .body(bytes)
-            .send()
-            .await
-            .context("Lỗi khi gửi dữ liệu video tới upload_url của Reel")?;
+            let up_status = upload_resp.status();
+            let retry_after = parse_retry_after_header(upload_resp.headers());
+            let up_body = upload_resp.text().await?;
+            if !up_status.is_success() {
+                return Err(format_graph_error_with_retry(up_status.as_u16(), retry_after, &up_body));
+            }
 
-        let up_status = upload_resp.status();
-        let up_body = upload_resp.text().await?;
-        if !up_status.is_success() {
-            return Err(format_graph_error(up_status.as_u16(), &up_body));
-        }
-
-        let up_data: ReelUploadStatusResponse = serde_json::from_str(&up_body)
-            .context("Không parse được phản hồi upload binary của Reel")?;
-        if !up_data.success {
-            anyhow::bail!("Facebook trả về success=false khi tải dữ liệu Reel: {up_body}");
+            let up_data: ReelUploadStatusResponse = serde_json::from_str(&up_body)
+                .context("Không parse được phản hồi upload binary của Reel")?;
+            if !up_data.success {
+                anyhow::bail!("Facebook trả về success=false khi tải dữ liệu Reel: {up_body}");
+            }
         }
 
         // 3. FINISH & PUBLISH / SCHEDULE REEL
+        on_before_finish()?;
         info!("Đang hoàn tất đăng Facebook Reel (video_id={})...", start_data.video_id);
         let sched_str = scheduled_publish_time.map(|ts| ts.to_string());
         let video_state = if sched_str.is_some() { "SCHEDULED" } else { "PUBLISHED" };
@@ -499,15 +877,17 @@ impl FacebookClient {
         let finish_resp = self
             .http
             .post(&endpoint)
+            .timeout(Duration::from_secs(90))
             .form(&finish_form)
             .send()
             .await
             .context("Lỗi khi gọi video_reels upload_phase=finish")?;
 
         let f_status = finish_resp.status();
+        let retry_after = parse_retry_after_header(finish_resp.headers());
         let f_body = finish_resp.text().await?;
         if !f_status.is_success() {
-            return Err(format_graph_error(f_status.as_u16(), &f_body));
+            return Err(format_graph_error_with_retry(f_status.as_u16(), retry_after, &f_body));
         }
 
         let finish_data: ReelUploadStatusResponse = serde_json::from_str(&f_body)
@@ -817,16 +1197,29 @@ fn parse_offset(val: &serde_json::Value) -> Result<u64> {
     }
 }
 
-fn format_graph_error(status: u16, body: &str) -> anyhow::Error {
+fn parse_retry_after_header(headers: &reqwest::header::HeaderMap) -> Option<u64> {
+    headers
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+}
+
+fn format_graph_error_with_retry(status: u16, retry_after: Option<u64>, body: &str) -> anyhow::Error {
+    let ra_tag = retry_after
+        .map(|s| format!(" retry_after={s}"))
+        .unwrap_or_default();
     if let Ok(parsed) = serde_json::from_str::<GraphErrorWrapper>(body) {
         anyhow::anyhow!(
-            "Facebook Graph API lỗi (HTTP {}, code={:?}, subcode={:?}): {}",
-            status,
+            "Facebook Graph API lỗi (HTTP {status}{ra_tag}, code={:?}, subcode={:?}): {}",
             parsed.error.code,
             parsed.error.error_subcode,
             parsed.error.message
         )
     } else {
-        anyhow::anyhow!("Facebook Graph API lỗi (HTTP {status}): {body}")
+        anyhow::anyhow!("Facebook Graph API lỗi (HTTP {status}{ra_tag}): {body}")
     }
+}
+
+fn format_graph_error(status: u16, body: &str) -> anyhow::Error {
+    format_graph_error_with_retry(status, None, body)
 }

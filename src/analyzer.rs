@@ -149,9 +149,19 @@ pub async fn analyze_url(
     if let Some(cached) = get_cached_douyin_item(url) {
         return Ok(cached.meta);
     }
+
+    static URL_META_CACHE: OnceLock<Mutex<HashMap<String, (std::time::Instant, VideoMetadata)>>> =
+        OnceLock::new();
+    let meta_cache = URL_META_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some((ts, cached_meta)) = meta_cache.lock().unwrap().get(url).cloned() {
+        if ts.elapsed() < std::time::Duration::from_secs(600) {
+            return Ok(cached_meta);
+        }
+    }
+
     let effective_cookies = effective_cookie_args(url, cookie_args);
-    let output = Command::new(yt_dlp_path)
-        .args(&effective_cookies)
+    let mut cmd = Command::new(yt_dlp_path);
+    cmd.args(&effective_cookies)
         .args([
             "--dump-single-json",
             "--no-playlist",
@@ -159,8 +169,10 @@ pub async fn analyze_url(
             "--skip-download",
             url,
         ])
-        .output()
+        .kill_on_drop(true);
+    let output = tokio::time::timeout(std::time::Duration::from_secs(45), cmd.output())
         .await
+        .map_err(|_| anyhow::anyhow!("TIMEOUT: yt-dlp phân tích link vượt quá 45 giây"))?
         .with_context(|| format!("Không thể chạy '{yt_dlp_path}'. Hãy đảm bảo yt-dlp đã được cài đặt."))?;
 
     if !output.status.success() {
@@ -197,7 +209,7 @@ pub async fn analyze_url(
         .or(parsed.extractor)
         .unwrap_or_else(|| "Unknown".to_string());
 
-    Ok(VideoMetadata {
+    let meta = VideoMetadata {
         id: parsed.id.unwrap_or_else(|| "video".to_string()),
         title: parsed.title.unwrap_or_else(|| "Untitled Video".to_string()),
         description: parsed.description,
@@ -210,7 +222,18 @@ pub async fn analyze_url(
         thumbnail: parsed.thumbnail,
         webpage_url: parsed.webpage_url.unwrap_or_else(|| url.to_string()),
         filesize_approx: parsed.filesize.or(parsed.filesize_approx),
-    })
+    };
+    {
+        let mut map = meta_cache.lock().unwrap();
+        if map.len() >= 500 {
+            map.retain(|_, (t, _)| t.elapsed() < std::time::Duration::from_secs(600));
+            if map.len() >= 500 {
+                map.clear();
+            }
+        }
+        map.insert(url.to_string(), (std::time::Instant::now(), meta.clone()));
+    }
+    Ok(meta)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -279,11 +302,13 @@ pub async fn analyze_profile(
         let limit_str = limit.min(1000).to_string();
         cmd.args(["--playlist-end", &limit_str]);
     }
-    let output = cmd
-        .arg(url)
-        .output()
-        .await
-        .with_context(|| format!("Không thể chạy '{yt_dlp_path}' để quét profile"))?;
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(120),
+        cmd.arg(url).kill_on_drop(true).output(),
+    )
+    .await
+    .map_err(|_| anyhow::anyhow!("TIMEOUT: yt-dlp quét profile vượt quá 120 giây"))?
+    .with_context(|| format!("Không thể chạy '{yt_dlp_path}' để quét profile"))?;
 
     let output = if !output.status.success() && !cookie_args.is_empty() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -294,11 +319,13 @@ pub async fn analyze_profile(
                 let limit_str = limit.min(1000).to_string();
                 retry_cmd.args(["--playlist-end", &limit_str]);
             }
-            retry_cmd
-                .arg(url)
-                .output()
-                .await
-                .with_context(|| format!("Không thể chạy '{yt_dlp_path}' để quét profile"))?
+            tokio::time::timeout(
+                std::time::Duration::from_secs(120),
+                retry_cmd.arg(url).kill_on_drop(true).output(),
+            )
+            .await
+            .map_err(|_| anyhow::anyhow!("TIMEOUT: yt-dlp quét profile vượt quá 120 giây"))?
+            .with_context(|| format!("Không thể chạy '{yt_dlp_path}' để quét profile"))?
         } else {
             output
         }

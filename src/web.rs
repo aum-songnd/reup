@@ -1,12 +1,13 @@
 use crate::analyzer;
 use crate::config::{AppConfig, FacebookCredentials};
-use crate::db::{Database, NewJob};
+use crate::db::{Database, JobStats, JobStatus, NewJob};
 use crate::facebook::{FacebookClient, FbPageItem};
-use crate::scheduler::{self, CancelMap, ProgressMap};
+use crate::scheduler::{self, CancelMap, JobEvent, JobEventTx, ProgressMap, RuntimeLimitsDto, WorkerRuntime};
 use anyhow::Result;
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{header, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
+use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -20,8 +21,10 @@ pub struct AppState {
     pub cfg: AppConfig,
     pub db: Arc<Database>,
     pub fb: Option<FacebookClient>,
+    pub runtime: Arc<WorkerRuntime>,
     pub progress: ProgressMap,
     pub cancel_map: CancelMap,
+    pub events: JobEventTx,
     pub imported_batches: Arc<Mutex<HashMap<String, Vec<ProfileVideoDto>>>>,
 }
 
@@ -106,6 +109,8 @@ struct PageDto {
     id: String,
     name: String,
     is_default: bool,
+    paused: bool,
+    pause_reason: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -162,6 +167,8 @@ struct CreateJobRequest {
     at: Option<String>,
     post_type: Option<String>,
     page_id: Option<String>,
+    #[serde(default)]
+    allow_repost: bool,
 }
 
 #[derive(Serialize)]
@@ -190,11 +197,7 @@ struct JobDto {
 
 pub async fn serve(cfg: AppConfig, port: u16) -> Result<()> {
     let db = Arc::new(Database::open(&cfg.db_path)?);
-    if let Ok(n) = db.reset_stuck_jobs() {
-        if n > 0 {
-            info!("Đã khôi phục {n} job bị gián đoạn từ phiên trước.");
-        }
-    }
+    let runtime = Arc::new(WorkerRuntime::from_config(&cfg, &db));
     let progress: ProgressMap = Arc::new(Mutex::new(HashMap::new()));
     let cancel_map: CancelMap = Arc::new(Mutex::new(HashMap::new()));
     let fb = match FacebookCredentials::from_env() {
@@ -213,19 +216,24 @@ pub async fn serve(cfg: AppConfig, port: u16) -> Result<()> {
         }
     };
 
+    let (events, _) = tokio::sync::broadcast::channel::<JobEvent>(512);
     {
         let bg_cfg = cfg.clone();
         let bg_db = Arc::clone(&db);
         let bg_fb = fb.clone();
+        let bg_runtime = Arc::clone(&runtime);
         let bg_progress = Arc::clone(&progress);
         let bg_cancel = Arc::clone(&cancel_map);
+        let bg_events = events.clone();
         tokio::spawn(async move {
             if let Err(e) = scheduler::run_scheduler_loop_arc(
                 bg_cfg,
                 bg_db,
                 bg_fb,
+                bg_runtime,
                 Some(bg_progress),
                 Some(bg_cancel),
+                Some(bg_events),
             )
             .await
             {
@@ -239,16 +247,23 @@ pub async fn serve(cfg: AppConfig, port: u16) -> Result<()> {
         cfg,
         db,
         fb,
+        runtime,
         progress,
         cancel_map,
+        events,
         imported_batches,
     });
 
     let app = Router::new()
         .route("/", get(index_handler))
+        .route("/api/events", get(events_sse_handler))
+        .route("/api/monitor", get(monitor_handler))
+        .route("/api/settings", get(get_settings_handler).post(update_settings_handler))
         .route("/api/status", get(status_handler))
         .route("/api/pages", get(list_pages_handler).post(add_page_handler))
         .route("/api/pages/:id/default", post(set_default_page_handler))
+        .route("/api/pages/:id/pause", post(pause_page_handler))
+        .route("/api/pages/:id/resume", post(resume_page_handler))
         .route("/api/pages/:id/delete", post(delete_page_handler))
         .route("/api/pages/:id/avatar", get(page_avatar_handler))
         .route("/api/pages/:id/fb-posts", get(list_fb_posts_handler))
@@ -266,18 +281,39 @@ pub async fn serve(cfg: AppConfig, port: u16) -> Result<()> {
         .route("/api/jobs/batch", post(create_batch_handler))
         .route("/api/jobs/clear-history", post(clear_history_handler))
         .route("/api/jobs/retry-failed", post(retry_failed_handler))
+        .route("/api/jobs/bulk-action", post(bulk_job_action_handler))
         .route("/api/jobs/:id/upload-now", post(upload_now_handler))
         .route("/api/jobs/:id/retry", post(retry_handler))
         .route("/api/jobs/:id/cancel", post(cancel_handler))
         .route("/api/jobs/:id/reset", post(reset_handler))
         .route("/api/jobs/:id/delete", post(delete_handler))
+        .layer(axum::extract::DefaultBodyLimit::max(4 * 1024 * 1024))
         .layer(middleware::from_fn(cors_middleware))
-        .with_state(state);
+        .with_state(Arc::clone(&state));
 
+    let shutdown_rt = Arc::clone(&state.runtime);
     let addr = format!("0.0.0.0:{port}");
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     info!("Giao diện Web UI đang chạy tại http://{addr}");
-    axum::serve(listener, app).await?;
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async move {
+            #[cfg(unix)]
+            {
+                if let Ok(mut sigterm) =
+                    tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+                {
+                    tokio::select! {
+                        _ = tokio::signal::ctrl_c() => {}
+                        _ = sigterm.recv() => {}
+                    }
+                    shutdown_rt.request_shutdown();
+                    return;
+                }
+            }
+            let _ = tokio::signal::ctrl_c().await;
+            shutdown_rt.request_shutdown();
+        })
+        .await?;
     Ok(())
 }
 
@@ -561,25 +597,71 @@ async fn thumb_handler(Query(q): Query<ThumbQuery>) -> Response {
 #[derive(Deserialize)]
 struct ListJobsQuery {
     page_id: Option<String>,
+    status: Option<String>,
+    limit: Option<usize>,
+    offset: Option<usize>,
+}
+
+#[derive(Serialize)]
+struct ListJobsResponse {
+    items: Vec<JobDto>,
+    total: usize,
+    limit: usize,
+    offset: usize,
+    stats: JobStats,
+}
+
+async fn events_sse_handler(
+    State(state): State<Arc<AppState>>,
+) -> Sse<impl futures_util::Stream<Item = Result<Event, std::convert::Infallible>>> {
+    let rx = state.events.subscribe();
+    let stream = futures_util::stream::unfold(rx, |mut rx| async move {
+        loop {
+            match rx.recv().await {
+                Ok(ev) => {
+                    let name = match &ev {
+                        JobEvent::Progress { .. } => "progress",
+                        JobEvent::JobsChanged { .. } => "jobs_changed",
+                    };
+                    let data = serde_json::to_string(&ev).unwrap_or_default();
+                    return Some((Ok(Event::default().event(name).data(data)), rx));
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                    let sse_ev = Event::default()
+                        .event("jobs_changed")
+                        .data(r#"{"type":"jobs_changed","job_id":null,"status":"sync"}"#);
+                    return Some((Ok(sse_ev), rx));
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+            }
+        }
+    });
+    Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
 async fn list_jobs_handler(
     State(state): State<Arc<AppState>>,
     Query(query): Query<ListJobsQuery>,
-) -> Result<Json<Vec<JobDto>>, ApiError> {
+) -> Result<Json<ListJobsResponse>, ApiError> {
     let filter_page_id = query
         .page_id
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let jobs = state.db.list_jobs(None)?;
+    let limit = query.limit.unwrap_or(20).clamp(1, 200);
+    let offset = query.offset.unwrap_or(0);
+    let page_data = state.db.list_jobs_paginated(
+        filter_page_id,
+        query.status.as_deref(),
+        limit,
+        offset,
+    )?;
     let pages = state.db.list_pages().unwrap_or_default();
     let page_names: HashMap<String, String> = pages.into_iter().map(|p| (p.id, p.name)).collect();
     let progress_snapshot = state.progress.lock().unwrap().clone();
-    let dtos = jobs
+    let items = page_data
+        .jobs
         .into_iter()
-        .rev()
-        .filter(|j| filter_page_id.is_none_or(|pid| j.page_id == pid))
         .map(|j| {
             let page_name = page_names
                 .get(&j.page_id)
@@ -591,22 +673,28 @@ async fn list_jobs_handler(
                 page_id: j.page_id,
                 page_name,
                 source_url: j.source_url,
-            platform: j.platform,
-            post_type: j.post_type,
-            title: j.title,
-            caption: j.caption,
-            status: j.status.as_str().to_string(),
-            scheduled_local: j
-                .scheduled_at
-                .with_timezone(&Local)
-                .format("%Y-%m-%d %H:%M")
-                .to_string(),
-            fb_video_id: j.fb_video_id,
-            error_message: j.error_message,
+                platform: j.platform,
+                post_type: j.post_type,
+                title: j.title,
+                caption: j.caption,
+                status: j.status.as_str().to_string(),
+                scheduled_local: j
+                    .scheduled_at
+                    .with_timezone(&Local)
+                    .format("%Y-%m-%d %H:%M")
+                    .to_string(),
+                fb_video_id: j.fb_video_id,
+                error_message: j.error_message,
             }
         })
         .collect();
-    Ok(Json(dtos))
+    Ok(Json(ListJobsResponse {
+        items,
+        total: page_data.total,
+        limit,
+        offset,
+        stats: page_data.stats,
+    }))
 }
 
 async fn create_job_handler(
@@ -641,11 +729,13 @@ async fn create_job_handler(
 
     let target_page_id = resolve_target_page_id(&state, req.page_id.as_deref())?;
 
-    if let Some((dup_id, dup_status)) = state.db.find_duplicate_for_page(&target_page_id, &url)? {
-        return Err(anyhow::anyhow!(
-            "Video này đã có trên Fanpage (Job #{dup_id} - trạng thái: {dup_status}), bỏ qua để tránh đăng trùng!"
-        )
-        .into());
+    if !req.allow_repost {
+        if let Some((dup_id, dup_status)) = state.db.find_duplicate_for_page(&target_page_id, &url)? {
+            return Err(anyhow::anyhow!(
+                "Video này đã có trên Fanpage (Job #{dup_id} - trạng thái: {dup_status}), bỏ qua để tránh đăng trùng!"
+            )
+            .into());
+        }
     }
 
     let is_now = req
@@ -661,13 +751,6 @@ async fn create_job_handler(
         }
     };
 
-    if let Some((dup_id, dup_status)) = state.db.find_duplicate_for_page(&target_page_id, &url)? {
-        return Err(anyhow::anyhow!(
-            "Video này đã có trên Fanpage (Job #{dup_id} - trạng thái: {dup_status}), bỏ qua để tránh đăng trùng!"
-        )
-        .into());
-    }
-
     let id = state.db.insert_job(&NewJob {
         page_id: target_page_id.clone(),
         source_url: url,
@@ -677,18 +760,42 @@ async fn create_job_handler(
         caption: final_caption,
         duration_secs: meta.duration_secs,
         scheduled_at,
+        allow_repost: req.allow_repost,
     })?;
+
+    let _ = state.events.send(JobEvent::JobsChanged {
+        job_id: Some(id),
+        status: "pending".to_string(),
+    });
+    state.runtime.pending_notify.notify_one();
 
     if is_now {
         if let Some(fb) = resolve_fb_client(&state, &target_page_id) {
             if let Some(job) = state.db.get_job(id)? {
                 let bg_cfg = state.cfg.clone();
                 let bg_db = Arc::clone(&state.db);
+                let bg_rt = Arc::clone(&state.runtime);
                 let bg_progress = Arc::clone(&state.progress);
                 let bg_cancel = Arc::clone(&state.cancel_map);
+                let bg_events = state.events.clone();
+                let task_guard = bg_rt.track_task();
                 tokio::spawn(async move {
-                    if let Err(e) = scheduler::process_single_job(&bg_cfg, &bg_db, &fb, &job, Some(&bg_progress), Some(&bg_cancel)).await {
-                        error!("Lỗi đăng ngay job #{}: {e:#}", job.id);
+                    let _task_guard = task_guard;
+                    if let Err(e) = scheduler::process_single_job(
+                        &bg_cfg,
+                        &bg_db,
+                        &fb,
+                        &job,
+                        Some(&bg_rt),
+                        Some(&bg_progress),
+                        Some(&bg_cancel),
+                        Some(&bg_events),
+                    )
+                    .await
+                    {
+                        if !format!("{e:#}").contains("ALREADY_CLAIMED") {
+                            error!("Lỗi đăng ngay job #{}: {e:#}", job.id);
+                        }
                     }
                 });
             }
@@ -965,8 +1072,17 @@ async fn create_batch_handler(
             caption: item.caption,
             duration_secs: item.duration_secs,
             scheduled_at: sched,
+            allow_repost: false,
         })?;
         added_count += 1;
+    }
+
+    if added_count > 0 {
+        let _ = state.events.send(JobEvent::JobsChanged {
+            job_id: None,
+            status: "batch_created".to_string(),
+        });
+        state.runtime.pending_notify.notify_one();
     }
 
     Ok(Json(CreateBatchResponse {
@@ -986,16 +1102,44 @@ async fn upload_now_handler(
         .get_job(id)?
         .ok_or_else(|| anyhow::anyhow!("Không tìm thấy job #{id}"))?;
 
+    if !matches!(
+        job.status,
+        JobStatus::Pending | JobStatus::Downloaded | JobStatus::Ready
+    ) {
+        return Err(anyhow::anyhow!(
+            "Job #{id} đang ở trạng thái '{}' nên không thể đăng ngay.",
+            job.status.as_str()
+        )
+        .into());
+    }
+
     let fb = resolve_fb_client(&state, &job.page_id)
         .ok_or_else(|| anyhow::anyhow!("Chưa tìm thấy token cho Fanpage {}", job.page_id))?;
 
     let bg_cfg = state.cfg.clone();
     let bg_db = Arc::clone(&state.db);
+    let bg_rt = Arc::clone(&state.runtime);
     let bg_progress = Arc::clone(&state.progress);
     let bg_cancel = Arc::clone(&state.cancel_map);
+    let bg_events = state.events.clone();
+    let task_guard = bg_rt.track_task();
     tokio::spawn(async move {
-        if let Err(e) = scheduler::process_single_job(&bg_cfg, &bg_db, &fb, &job, Some(&bg_progress), Some(&bg_cancel)).await {
-            error!("Lỗi upload-now job #{id}: {e:#}");
+        let _task_guard = task_guard;
+        if let Err(e) = scheduler::process_single_job(
+            &bg_cfg,
+            &bg_db,
+            &fb,
+            &job,
+            Some(&bg_rt),
+            Some(&bg_progress),
+            Some(&bg_cancel),
+            Some(&bg_events),
+        )
+        .await
+        {
+            if !format!("{e:#}").contains("ALREADY_CLAIMED") {
+                error!("Lỗi upload-now job #{id}: {e:#}");
+            }
         }
     });
 
@@ -1041,6 +1185,8 @@ async fn list_pages_handler(
                 id: p.id,
                 name: p.name,
                 is_default: p.is_default,
+                paused: p.paused,
+                pause_reason: p.pause_reason,
             })
             .collect(),
     ))
@@ -1120,6 +1266,8 @@ async fn add_page_handler(
         id: info.id,
         name: info.name,
         is_default: req.is_default,
+        paused: false,
+        pause_reason: None,
     }))
 }
 
@@ -1253,6 +1401,11 @@ async fn retry_handler(
     Path(id): Path<i64>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     if state.db.retry_job(id, None)? {
+        let _ = state.events.send(JobEvent::JobsChanged {
+            job_id: Some(id),
+            status: "pending".to_string(),
+        });
+        state.runtime.pending_notify.notify_one();
         Ok(Json(serde_json::json!({
             "message": format!("Đã đưa job #{id} quay lại hàng đợi.")
         })))
@@ -1265,11 +1418,16 @@ async fn cancel_handler(
     State(state): State<Arc<AppState>>,
     Path(id): Path<i64>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    let cancelled = state.db.cancel_job(id)?;
     if let Some(notify) = state.cancel_map.lock().unwrap().get(&id).cloned() {
         notify.notify_waiters();
     }
     state.progress.lock().unwrap().remove(&id);
-    if state.db.cancel_job(id)? {
+    if cancelled {
+        let _ = state.events.send(JobEvent::JobsChanged {
+            job_id: Some(id),
+            status: "cancelled".to_string(),
+        });
         Ok(Json(serde_json::json!({
             "message": format!("Đã hủy job #{id}.")
         })))
@@ -1287,6 +1445,10 @@ async fn reset_handler(
     }
     state.progress.lock().unwrap().remove(&id);
     if state.db.reset_job(id)? {
+        let _ = state.events.send(JobEvent::JobsChanged {
+            job_id: Some(id),
+            status: "reset".to_string(),
+        });
         Ok(Json(serde_json::json!({
             "message": format!("Đã đặt lại job #{id} về hàng đợi.")
         })))
@@ -1300,6 +1462,10 @@ async fn delete_handler(
     Path(id): Path<i64>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     if state.db.delete_job(id)? {
+        let _ = state.events.send(JobEvent::JobsChanged {
+            job_id: Some(id),
+            status: "deleted".to_string(),
+        });
         Ok(Json(serde_json::json!({
             "message": format!("Đã xóa job #{id} khỏi lịch sử.")
         })))
@@ -1312,6 +1478,10 @@ async fn clear_history_handler(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let count = state.db.clear_history()?;
+    let _ = state.events.send(JobEvent::JobsChanged {
+        job_id: None,
+        status: "cleared".to_string(),
+    });
     Ok(Json(serde_json::json!({
         "message": format!("Đã xóa {count} mục lịch sử (đã đăng / lỗi / đã hủy).")
     })))
@@ -1321,7 +1491,197 @@ async fn retry_failed_handler(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let count = state.db.retry_all_failed()?;
+    let _ = state.events.send(JobEvent::JobsChanged {
+        job_id: None,
+        status: "retried_all".to_string(),
+    });
+    if count > 0 {
+        state.runtime.pending_notify.notify_one();
+        state.runtime.ready_notify.notify_one();
+    }
     Ok(Json(serde_json::json!({
         "message": format!("Đã đưa {count} bài bị lỗi quay lại hàng đợi.")
     })))
+}
+
+async fn get_settings_handler(
+    State(state): State<Arc<AppState>>,
+) -> Json<RuntimeLimitsDto> {
+    Json(state.runtime.snapshot())
+}
+
+async fn update_settings_handler(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<RuntimeLimitsDto>,
+) -> Result<Json<RuntimeLimitsDto>, ApiError> {
+    state.runtime.update_limits(&state.db, &req)?;
+    Ok(Json(state.runtime.snapshot()))
+}
+
+#[derive(Deserialize)]
+struct PausePageRequest {
+    reason: Option<String>,
+}
+
+async fn pause_page_handler(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    body: Option<Json<PausePageRequest>>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let reason = body
+        .and_then(|b| b.0.reason)
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "Tạm dừng thủ công".to_string());
+    if state.db.set_page_paused(&id, true, Some(&reason))? {
+        Ok(Json(serde_json::json!({ "message": format!("Đã tạm dừng Fanpage {id}.") })))
+    } else {
+        Err(anyhow::anyhow!("Không tìm thấy Fanpage {id}").into())
+    }
+}
+
+async fn resume_page_handler(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if state.db.set_page_paused(&id, false, None)? {
+        state.runtime.pending_notify.notify_one();
+        state.runtime.ready_notify.notify_one();
+        Ok(Json(serde_json::json!({ "message": format!("Đã tiếp tục Fanpage {id}.") })))
+    } else {
+        Err(anyhow::anyhow!("Không tìm thấy Fanpage {id}").into())
+    }
+}
+
+#[derive(Deserialize)]
+struct BulkJobActionRequest {
+    action: String,
+    job_ids: Vec<i64>,
+}
+
+async fn bulk_job_action_handler(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<BulkJobActionRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if req.job_ids.len() > 200 {
+        return Err(anyhow::anyhow!("Tối đa 200 job mỗi lần thao tác hàng loạt").into());
+    }
+    let mut affected = 0usize;
+    match req.action.as_str() {
+        "retry" => {
+            for id in req.job_ids {
+                if state.db.retry_job(id, None).unwrap_or(false) {
+                    affected += 1;
+                }
+            }
+            if affected > 0 {
+                state.runtime.pending_notify.notify_one();
+                state.runtime.ready_notify.notify_one();
+            }
+        }
+        "cancel" => {
+            for id in req.job_ids {
+                if let Some(n) = state.cancel_map.lock().unwrap().get(&id).cloned() {
+                    n.notify_waiters();
+                }
+                if state.db.cancel_job(id).unwrap_or(false) {
+                    affected += 1;
+                }
+            }
+        }
+        other => {
+            return Err(anyhow::anyhow!("Hành động không hợp lệ: {other}").into());
+        }
+    }
+    let _ = state.events.send(JobEvent::JobsChanged {
+        job_id: None,
+        status: "bulk_action".to_string(),
+    });
+    Ok(Json(serde_json::json!({
+        "affected": affected,
+        "message": format!("Đã xử lý {affected} job.")
+    })))
+}
+
+async fn monitor_handler(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let (rss_mb, sys_total_mb, sys_avail_mb) = read_linux_mem_stats();
+    let cache_bytes = state.db.total_cache_bytes().unwrap_or(0);
+    let cache_stats = state.runtime.cache_coord.stats_snapshot();
+    let free_disk = crate::cache::available_disk_bytes(&crate::cache::data_base_dir(&state.cfg))
+        .await
+        .unwrap_or(0);
+    let disk_low = free_disk > 0 && free_disk < state.cfg.cache.min_free_disk_bytes;
+    let dl_q = state.db.count_downloaded_and_processing().unwrap_or(0);
+    let ready_q = state.db.count_ready_and_uploading().unwrap_or(0);
+    let job_stats = state
+        .db
+        .list_jobs_paginated(None, None, 1, 0)
+        .map(|p| p.stats)
+        .unwrap_or_default();
+    let finished = job_stats.published + job_stats.failed;
+    let success_rate_pct = if finished > 0 {
+        (job_stats.published as f64 / finished as f64) * 100.0
+    } else {
+        100.0
+    };
+
+    Ok(Json(serde_json::json!({
+        "process_rss_mb": rss_mb,
+        "system_mem_total_mb": sys_total_mb,
+        "system_mem_avail_mb": sys_avail_mb,
+        "workers": {
+            "download": { "active": state.runtime.download_limiter.active(), "limit": state.runtime.download_limiter.limit() },
+            "process": { "active": state.runtime.process_limiter.active(), "limit": state.runtime.process_limiter.limit() },
+            "upload": { "active": state.runtime.upload_limiter.active(), "limit": state.runtime.upload_limiter.limit() },
+        },
+        "queues": {
+            "downloaded_processing": dl_q,
+            "ready_uploading": ready_q,
+        },
+        "cache": {
+            "bytes": cache_bytes,
+            "max_bytes": state.cfg.cache.max_cache_bytes,
+            "stats": cache_stats,
+        },
+        "disk": {
+            "free_bytes": free_disk,
+            "min_free_bytes": state.cfg.cache.min_free_disk_bytes,
+            "low_alert": disk_low,
+        },
+        "jobs": {
+            "stats": job_stats,
+            "success_rate_pct": (success_rate_pct * 10.0).round() / 10.0,
+        }
+    })))
+}
+
+fn read_linux_mem_stats() -> (f64, f64, f64) {
+    let mut rss_kb: u64 = 0;
+    if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+        for line in status.lines() {
+            if let Some(rest) = line.strip_prefix("VmRSS:") {
+                if let Some(val) = rest.split_whitespace().next().and_then(|s| s.parse::<u64>().ok()) {
+                    rss_kb = val;
+                }
+                break;
+            }
+        }
+    }
+    let mut total_kb: u64 = 0;
+    let mut avail_kb: u64 = 0;
+    if let Ok(meminfo) = std::fs::read_to_string("/proc/meminfo") {
+        for line in meminfo.lines() {
+            if let Some(rest) = line.strip_prefix("MemTotal:") {
+                total_kb = rest.split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or(0);
+            } else if let Some(rest) = line.strip_prefix("MemAvailable:") {
+                avail_kb = rest.split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or(0);
+            }
+        }
+    }
+    (
+        (rss_kb as f64 / 1024.0 * 10.0).round() / 10.0,
+        (total_kb as f64 / 1024.0).round(),
+        (avail_kb as f64 / 1024.0).round(),
+    )
 }
