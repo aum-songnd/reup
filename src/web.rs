@@ -746,7 +746,8 @@ async fn create_job_handler(
     let scheduled_at = match req.at {
         Some(ref s) if !s.trim().is_empty() => scheduler::parse_schedule_time(s)?,
         _ => {
-            let taken = state.db.find_taken_slots(&target_page_id)?;
+            let fb_opt = resolve_fb_client(&state, &target_page_id);
+            let taken = scheduler::collect_taken_slots(&state.db, fb_opt.as_ref(), &target_page_id).await?;
             scheduler::next_available_slot(&state.cfg.scheduler.slots, &taken, Utc::now())?
         }
     };
@@ -1019,7 +1020,8 @@ async fn create_batch_handler(
     }
 
     let target_page_id = resolve_target_page_id(&state, req.page_id.as_deref())?;
-    let mut taken = state.db.find_taken_slots(&target_page_id)?;
+    let fb_opt = resolve_fb_client(&state, &target_page_id);
+    let mut taken = scheduler::collect_taken_slots(&state.db, fb_opt.as_ref(), &target_page_id).await?;
     let mut first_slot = String::new();
     let mut last_slot = String::new();
     let mut added_count = 0usize;

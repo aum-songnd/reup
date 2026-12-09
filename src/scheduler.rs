@@ -337,6 +337,52 @@ fn emit_status_changed(events: Option<&JobEventTx>, job_id: Option<i64>, status:
 }
 
 /// Tính khung giờ trống tiếp theo dựa trên danh sách `slots` (HH:MM) trong config.
+/// Lấy danh sách các mốc thời gian đã có lịch (từ DB nội bộ + các bài đang lên lịch trực tiếp trên Facebook Page).
+pub async fn collect_taken_slots(
+    db: &Database,
+    fb: Option<&FacebookClient>,
+    page_id: &str,
+) -> Result<Vec<DateTime<Utc>>> {
+    let mut taken = db.find_taken_slots(page_id)?;
+    let Some(client) = fb else {
+        return Ok(taken);
+    };
+
+    match tokio::time::timeout(std::time::Duration::from_secs(6), client.list_page_items(100)).await {
+        Ok(Ok(items)) => {
+            let now = Utc::now();
+            for item in items {
+                let Some(ref time_str) = item.time else {
+                    continue;
+                };
+                let parsed = DateTime::parse_from_rfc3339(time_str)
+                    .map(|dt| dt.with_timezone(&Utc))
+                    .ok()
+                    .or_else(|| {
+                        DateTime::parse_from_str(time_str, "%Y-%m-%dT%H:%M:%S%z")
+                            .map(|dt| dt.with_timezone(&Utc))
+                            .ok()
+                    });
+                let Some(dt) = parsed else {
+                    continue;
+                };
+                // Tính mọi bài đang lên lịch trên FB, hoặc bài đã đăng trong vòng 4 tiếng gần đây
+                if item.status == "Đang lên lịch" || dt >= now - Duration::hours(4) {
+                    taken.push(dt);
+                }
+            }
+        }
+        Ok(Err(e)) => {
+            warn!("Không thể lấy lịch đã đặt trên Facebook cho Page {page_id}: {e:#}");
+        }
+        Err(_) => {
+            warn!("Timeout khi kiểm tra lịch đã đặt trên Facebook cho Page {page_id}");
+        }
+    }
+
+    Ok(taken)
+}
+
 pub fn next_available_slot(
     slots: &[String],
     taken: &[DateTime<Utc>],
@@ -356,6 +402,25 @@ pub fn next_available_slot(
     parsed_times.sort();
     parsed_times.dedup();
 
+    // Tính khoảng cách tối thiểu giữa các khung giờ (ví dụ slots cách 4 tiếng -> min_gap = 3h59m = 14340s)
+    // để đảm bảo không xếp đè vào lịch đã đặt sẵn trên Facebook hoặc quá sát nhau (< 4 tiếng).
+    let min_gap_secs: i64 = if parsed_times.len() >= 2 {
+        let mut smallest = i64::MAX;
+        for w in parsed_times.windows(2) {
+            let diff = (w[1] - w[0]).num_seconds();
+            if diff > 0 && diff < smallest {
+                smallest = diff;
+            }
+        }
+        let wrap_diff = 86_400 - (*parsed_times.last().unwrap() - parsed_times[0]).num_seconds();
+        if wrap_diff > 0 && wrap_diff < smallest {
+            smallest = wrap_diff;
+        }
+        (smallest - 60).clamp(60, 4 * 3600 - 60)
+    } else {
+        4 * 3600 - 60
+    };
+
     let local_after = after.with_timezone(&Local);
     let start_date = local_after.date_naive();
 
@@ -372,7 +437,7 @@ pub fn next_available_slot(
             }
             let is_taken = taken
                 .iter()
-                .any(|t| (*t - utc_dt).num_seconds().abs() < 60);
+                .any(|t| (*t - utc_dt).num_seconds().abs() < min_gap_secs);
             if !is_taken {
                 return Ok(utc_dt);
             }
@@ -2590,5 +2655,34 @@ mod tests {
         assert_eq!(rt.spawned_tasks_count(), 1);
         drop(g2);
         assert_eq!(rt.spawned_tasks_count(), 0);
+    }
+
+    #[test]
+    fn next_available_slot_respects_four_hour_gap_against_fb_scheduled_posts() {
+        let slots = vec![
+            "00:00".to_string(),
+            "04:00".to_string(),
+            "08:00".to_string(),
+            "12:00".to_string(),
+            "16:00".to_string(),
+            "20:00".to_string(),
+        ];
+        // Local 2026-12-09 14:10 -> Facebook already has posts at 18:00, 20:00, 21:00
+        let local_now = Local
+            .with_ymd_and_hms(2026, 12, 9, 14, 10, 0)
+            .unwrap()
+            .with_timezone(&Utc);
+        let taken = vec![
+            Local.with_ymd_and_hms(2026, 12, 9, 18, 0, 0).unwrap().with_timezone(&Utc),
+            Local.with_ymd_and_hms(2026, 12, 9, 20, 0, 0).unwrap().with_timezone(&Utc),
+            Local.with_ymd_and_hms(2026, 12, 9, 21, 0, 0).unwrap().with_timezone(&Utc),
+        ];
+
+        let picked = next_available_slot(&slots, &taken, local_now)
+            .unwrap()
+            .with_timezone(&Local);
+        // 16:00 is 2h from 18:00 (skip), 20:00 is taken (skip), 00:00 next day is 3h from 21:00 (skip)
+        // -> must pick 2026-12-10 04:00!
+        assert_eq!(picked.format("%Y-%m-%d %H:%M").to_string(), "2026-12-10 04:00");
     }
 }

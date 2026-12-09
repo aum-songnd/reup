@@ -182,11 +182,12 @@ async fn main() -> Result<()> {
             );
 
             let creds = FacebookCredentials::from_env()?;
-            let default_page_id = creds.page_id;
+            let default_page_id = creds.page_id.clone();
             let scheduled_at = match at {
                 Some(ref time_str) => scheduler::parse_schedule_time(time_str)?,
                 None => {
-                    let taken = db.find_taken_slots(&default_page_id)?;
+                    let fb = FacebookClient::new(creds, cfg.facebook.clone());
+                    let taken = scheduler::collect_taken_slots(&db, Some(&fb), &default_page_id).await?;
                     scheduler::next_available_slot(&cfg.scheduler.slots, &taken, Utc::now())?
                 }
             };
@@ -222,8 +223,9 @@ async fn main() -> Result<()> {
             let entries =
                 analyzer::analyze_profile(&cfg.yt_dlp_path, &cookie_args, &url, limit).await?;
             let creds = FacebookCredentials::from_env()?;
-            let default_page_id = creds.page_id;
-            let mut taken = db.find_taken_slots(&default_page_id)?;
+            let default_page_id = creds.page_id.clone();
+            let fb = FacebookClient::new(creds, cfg.facebook.clone());
+            let mut taken = scheduler::collect_taken_slots(&db, Some(&fb), &default_page_id).await?;
             let mut count = 0usize;
 
             for entry in entries {

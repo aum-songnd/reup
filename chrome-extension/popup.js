@@ -61,9 +61,6 @@ async function fetchWithTimeoutAndRetry(url, options = {}, retries = 2, timeoutM
   }
   throw lastErr;
 }
-  msgBox.className = "msg";
-  msgBox.textContent = "";
-}
 
 async function openOrFocusDashboard(targetUrl, updateUrlIfExists = true) {
   try {
