@@ -490,15 +490,14 @@ impl Database {
 
     pub fn cancel_job(&self, id: i64) -> Result<bool> {
         let now = Utc::now().to_rfc3339();
-        let local_path: Option<String> = {
+        let row: Option<(Option<String>, String)> = {
             let conn = self.conn.lock().unwrap();
             conn.query_row(
-                "SELECT local_path FROM jobs WHERE id = ?1",
+                "SELECT local_path, source_url FROM jobs WHERE id = ?1",
                 params![id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?
-            .flatten()
         };
         let changed = {
             let conn = self.conn.lock().unwrap();
@@ -509,9 +508,8 @@ impl Database {
             )?
         };
         if changed > 0 {
-            if let Some(p) = local_path {
-                let _ = std::fs::remove_file(&p);
-                let _ = std::fs::remove_file(format!("{p}.part"));
+            if let Some((local_path, source_url)) = row {
+                cleanup_job_files(local_path.as_deref(), Some(&source_url), Path::new("downloads"));
             }
         }
         Ok(changed > 0)
@@ -535,15 +533,14 @@ impl Database {
     }
 
     pub fn delete_job(&self, id: i64) -> Result<bool> {
-        let local_path: Option<String> = {
+        let row: Option<(Option<String>, String)> = {
             let conn = self.conn.lock().unwrap();
             conn.query_row(
-                "SELECT local_path FROM jobs WHERE id = ?1 AND status NOT IN ('downloading', 'uploading')",
+                "SELECT local_path, source_url FROM jobs WHERE id = ?1 AND status NOT IN ('downloading', 'uploading')",
                 params![id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?
-            .flatten()
         };
         let changed = {
             let conn = self.conn.lock().unwrap();
@@ -553,20 +550,20 @@ impl Database {
             )?
         };
         if changed > 0 {
-            if let Some(p) = local_path {
-                let _ = std::fs::remove_file(p);
+            if let Some((local_path, source_url)) = row {
+                cleanup_job_files(local_path.as_deref(), Some(&source_url), Path::new("downloads"));
             }
         }
         Ok(changed > 0)
     }
 
     pub fn clear_history(&self) -> Result<usize> {
-        let paths: Vec<Option<String>> = {
+        let rows_to_clean: Vec<(Option<String>, String)> = {
             let conn = self.conn.lock().unwrap();
             let mut stmt = conn.prepare(
-                "SELECT local_path FROM jobs WHERE status IN ('published', 'scheduled_fb', 'failed', 'cancelled') AND local_path IS NOT NULL",
+                "SELECT local_path, source_url FROM jobs WHERE status IN ('published', 'scheduled_fb', 'failed', 'cancelled')",
             )?;
-            let rows = stmt.query_map([], |r| r.get(0))?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
             rows.filter_map(Result::ok).collect()
         };
         let changed = {
@@ -576,8 +573,8 @@ impl Database {
                 [],
             )?
         };
-        for p in paths.into_iter().flatten() {
-            let _ = std::fs::remove_file(p);
+        for (local_path, source_url) in rows_to_clean {
+            cleanup_job_files(local_path.as_deref(), Some(&source_url), Path::new("downloads"));
         }
         Ok(changed)
     }
@@ -741,6 +738,43 @@ fn row_to_job(row: &rusqlite::Row<'_>) -> rusqlite::Result<VideoJob> {
         created_at,
         updated_at,
     })
+}
+
+/// Xóa file video local và các file tải dở (`.part`, `.ytdl`, `.proc.mp4`) khớp với job hoặc `source_url`.
+pub fn cleanup_job_files(
+    local_path: Option<&str>,
+    source_url: Option<&str>,
+    download_dir: &Path,
+) {
+    if let Some(p) = local_path {
+        let _ = std::fs::remove_file(p);
+        let _ = std::fs::remove_file(format!("{p}.part"));
+        let _ = std::fs::remove_file(format!("{p}.ytdl"));
+    }
+    let Some(url) = source_url else {
+        return;
+    };
+    let key = normalize_video_key(url);
+    let Some((_, id)) = key.split_once(':') else {
+        return;
+    };
+    if id.len() < 4 || !download_dir.is_dir() {
+        return;
+    }
+    let short_id = if id.len() >= 11 { &id[..11] } else { id };
+    if let Ok(entries) = std::fs::read_dir(download_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                if name.contains(id) || name.contains(short_id) {
+                    let _ = std::fs::remove_file(&path);
+                }
+            }
+        }
+    }
 }
 
 /// Chuẩn hóa URL video để phát hiện trùng lặp (bỏ qua các tham số tracking như ?is_from_webapp=1, &list=...).

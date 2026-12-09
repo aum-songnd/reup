@@ -21,14 +21,14 @@ api_version = "v21.0"
 chunk_size_bytes = 10485760
 
 [scheduler]
-# Các khung giờ đăng video tự động mỗi ngày (giờ địa phương, định dạng HH:MM)
-slots = ["09:00", "12:30", "18:00", "21:00"]
+# Các khung giờ đăng video tự động mỗi ngày (cách nhau 4 tiếng, giờ địa phương HH:MM)
+slots = ["00:00", "04:00", "08:00", "12:00", "16:00", "20:00"]
 # Chu kỳ kiểm tra hàng đợi (giây)
 poll_interval_secs = 30
 # Tải video trước khi tới giờ đăng (nếu true sẽ tải ngay khi chạy scheduler, false sẽ tải khi tới giờ)
 prefetch_downloads = true
 # Xóa file video local sau khi đăng thành công lên Facebook
-cleanup_after_upload = false
+cleanup_after_upload = true
 # Số luồng tải song song cho mỗi video (yt-dlp -N)
 concurrent_fragments = 8
 # Số video tải cùng lúc trong hàng đợi
@@ -50,7 +50,7 @@ blur_frame = true
 blur_fg_scale = 0.92
 logo_path = ""
 use_page_avatar = true
-logo_scale = 0.15
+logo_scale = 0.12
 logo_position = "top-right"
-logo_opacity = 0.85
+logo_opacity = 0.5
 logo_margin = 20

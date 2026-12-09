@@ -83,6 +83,7 @@ Vào thư mục dự án trên Windows:
    yt_dlp_path = "yt-dlp"
 
    # Đọc cookie từ trình duyệt để tải video cần đăng nhập (chrome, edge, firefox...)
+   # Lưu ý: Douyin qua Chrome Extension sẽ tự đồng bộ vào data/douyin_cookies.txt và cache link MP4 vào data/douyin_cache.json
    cookies_from_browser = "chrome"
 
    # Mẫu caption mặc định ({title}, {uploader}, {platform}, {url})
@@ -107,11 +108,30 @@ Vào thư mục dự án trên Windows:
    max_concurrent_downloads = 3
    # Lên lịch thẳng lên mục "Đã lên lịch" của Fanpage Facebook
    schedule_on_facebook = true
+
+   [video_process]
+   enabled = true
+   ffmpeg_path = "ffmpeg"
+   ffprobe_path = "ffprobe"
+   strip_metadata = false
+   reencode = false
+   crf = 18
+   preset = "fast"
+   speed = 1.0
+   crop_percent = 0.0
+   blur_frame = false
+   blur_fg_scale = 0.92
+   logo_path = ""
+   use_page_avatar = true
+   logo_scale = 0.12
+   logo_position = "top-right"
+   logo_opacity = 0.5
+   logo_margin = 20
    ```
 
    > **Lưu ý trên Windows:**
    > - Nếu `yt_dlp_path` vẫn đang là `/home/songnd/.local/bin/yt-dlp` (do copy từ Ubuntu), **phải sửa thành** `yt_dlp_path = "yt-dlp"`.
-   > - Trên Windows, Chrome bản mới (127+) khóa file `Cookies` khi đang chạy và bật *App-Bound Encryption*, nên `yt-dlp` thường lỗi khi đọc `cookies_from_browser = "chrome"` (riêng **TikTok** tool tự bỏ qua cookie nên vẫn tải bình thường). Để tải link Facebook/Instagram cần đăng nhập ổn định trên Windows, nên dùng `cookies_from_browser = "firefox"` hoặc xuất file `cookies.txt` (extension *Get cookies.txt LOCALLY*) rồi đặt `cookies_file = "cookies.txt"`.
+   > - Trên Windows, Chrome bản mới (127+) khóa file `Cookies` và bật *App-Bound Encryption* nên `yt-dlp` không đọc trực tiếp được `cookies_from_browser = "chrome"`. Khi thao tác qua **Chrome Extension (`FB Reup Studio`)**, extension đã tự động đồng bộ cookie vào `data/*_cookies.txt` (Douyin, Instagram, Facebook) và tự lấy luồng MP4 trực tiếp từ tab khi cần. Nếu chạy CLI thuần không qua Extension, hãy dùng `cookies_from_browser = "firefox"` hoặc `cookies_file = "cookies.txt"`.
 
 ---
 

@@ -9,6 +9,8 @@ use tokio::process::Command;
 pub struct DouyinCachedItem {
     pub meta: VideoMetadata,
     pub play_url: String,
+    #[serde(default)]
+    pub audio_url: Option<String>,
 }
 
 static DOUYIN_CACHE: OnceLock<Mutex<HashMap<String, DouyinCachedItem>>> = OnceLock::new();
@@ -101,6 +103,24 @@ pub(crate) fn effective_cookie_args(url: &str, cookie_args: &[String]) -> Vec<St
     let lower = url.to_ascii_lowercase();
     if lower.contains("tiktok.com") {
         return Vec::new();
+    }
+    if lower.contains("instagram.com") {
+        let ig_cookies = std::path::Path::new("data/instagram_cookies.txt");
+        if ig_cookies.exists() {
+            return vec![
+                "--cookies".to_string(),
+                ig_cookies.to_string_lossy().into_owned(),
+            ];
+        }
+    }
+    if lower.contains("facebook.com") {
+        let fb_cookies = std::path::Path::new("data/facebook_cookies.txt");
+        if fb_cookies.exists() {
+            return vec![
+                "--cookies".to_string(),
+                fb_cookies.to_string_lossy().into_owned(),
+            ];
+        }
     }
     if cookie_args.is_empty() && (lower.contains("douyin.com") || lower.contains("iesdouyin.com")) {
         let douyin_cookies = std::path::Path::new("data/douyin_cookies.txt");

@@ -37,8 +37,28 @@ function clearMsg() {
   msgBox.textContent = "";
 }
 
-document.getElementById("openDashBtn").addEventListener("click", () => {
-  chrome.tabs.create({ url: API_BASE });
+async function openOrFocusDashboard(targetUrl, updateUrlIfExists = true) {
+  try {
+    const baseOrigin = new URL(API_BASE).origin;
+    const tabs = await chrome.tabs.query({ url: [`${baseOrigin}/*`] });
+    if (tabs && tabs.length > 0) {
+      const existing = tabs[0];
+      const updateOpts = updateUrlIfExists
+        ? { active: true, url: targetUrl }
+        : { active: true };
+      await chrome.tabs.update(existing.id, updateOpts);
+      if (existing.windowId !== undefined) {
+        await chrome.windows.update(existing.windowId, { focused: true }).catch(() => {});
+      }
+      return;
+    }
+  } catch (_) {}
+  await chrome.tabs.create({ url: targetUrl });
+}
+
+document.getElementById("openDashBtn").addEventListener("click", async () => {
+  await openOrFocusDashboard(API_BASE, false);
+  window.close();
 });
 
 document.getElementById("toggleCfgBtn").addEventListener("click", () => {
@@ -290,6 +310,59 @@ async function extractAndCacheDouyinFromTab(url) {
             if (srcEl) { bestVideo = v; playUrl = srcEl.src; break; }
           }
         }
+        // Tìm URL trong React Fiber/Props của thẻ <video> (Facebook/Instagram hay truyền playable_url qua props)
+        if (!playUrl && videos.length > 0) {
+          const seen = new Set();
+          const findUrlInObj = (obj, depth) => {
+            if (!obj || typeof obj !== "object" || depth > 5 || seen.has(obj)) return "";
+            seen.add(obj);
+            for (const key of ["playable_url_quality_hd", "browser_native_hd_url", "playable_url", "browser_native_sd_url", "video_url", "sd_src", "hd_src"]) {
+              if (typeof obj[key] === "string" && obj[key].startsWith("http")) return obj[key];
+            }
+            for (const k of Object.keys(obj)) {
+              if (k === "window" || k === "document" || k === "parent" || k === "children") continue;
+              try {
+                const res = findUrlInObj(obj[k], depth + 1);
+                if (res) return res;
+              } catch {}
+            }
+            return "";
+          };
+          for (const v of videos) {
+            let cur = v;
+            for (let step = 0; step < 8 && cur && !playUrl; step++) {
+              const propKey = Object.keys(cur).find(k => k.startsWith("__reactProps$") || k.startsWith("__reactFiber$"));
+              if (propKey) {
+                playUrl = findUrlInObj(cur[propKey], 0);
+                if (playUrl) { bestVideo = v; break; }
+              }
+              cur = cur.parentElement;
+            }
+            if (playUrl) break;
+          }
+        }
+        // Quét JSON nhúng trong thẻ <script> của trang
+        if (!playUrl) {
+          const urlKeys = [
+            /"playable_url_quality_hd"\s*:\s*"(https?:[^"]+)"/,
+            /"browser_native_hd_url"\s*:\s*"(https?:[^"]+)"/,
+            /"playable_url"\s*:\s*"(https?:[^"]+)"/,
+            /"browser_native_sd_url"\s*:\s*"(https?:[^"]+)"/,
+            /"video_url"\s*:\s*"(https?:[^"]+)"/
+          ];
+          const scripts = Array.from(document.querySelectorAll("script"));
+          for (let i = scripts.length - 1; i >= 0 && !playUrl; i--) {
+            const txt = scripts[i].textContent || "";
+            if (!txt.includes("playable_url") && !txt.includes("browser_native") && !txt.includes("video_url")) continue;
+            for (const re of urlKeys) {
+              const m = txt.match(re);
+              if (m && m[1]) {
+                playUrl = m[1].replace(/\\\//g, "/").replace(/\\u0026/g, "&");
+                break;
+              }
+            }
+          }
+        }
         if (!playUrl) return null;
 
         const titleEl = document.querySelector('[data-e2e="video-desc"], .video-info-detail h1, h1');
@@ -321,10 +394,201 @@ async function extractAndCacheDouyinFromTab(url) {
   }
 }
 
-async function syncDouyinCookies() {
+async function extractAndCacheFromTab(url, platformName) {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const domainCheck = platformName === "Facebook" ? "facebook.com" : "instagram.com";
+    if (!tab || !tab.id || !tab.url || !tab.url.includes(domainCheck)) {
+      return { ok: false, reason: null };
+    }
+
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      world: "MAIN",
+      args: [platformName],
+      func: (plat) => {
+        const videos = Array.from(document.querySelectorAll("video"));
+        let bestVideo = videos.find(v => !v.paused && (v.currentSrc || v.src) && !(v.currentSrc || v.src).startsWith("blob:"))
+          || videos.find(v => (v.currentSrc || v.src) && !(v.currentSrc || v.src).startsWith("blob:"));
+        let playUrl = bestVideo ? (bestVideo.currentSrc || bestVideo.src) : "";
+        if (!playUrl) {
+          for (const v of videos) {
+            const srcEl = Array.from(v.querySelectorAll("source")).find(s => s.src && !s.src.startsWith("blob:"));
+            if (srcEl) { bestVideo = v; playUrl = srcEl.src; break; }
+          }
+        }
+        // Tìm URL trong React Fiber/Props của thẻ <video> (Facebook/Instagram hay truyền playable_url qua props)
+        if (!playUrl && videos.length > 0) {
+          const seen = new Set();
+          const findUrlInObj = (obj, depth) => {
+            if (!obj || typeof obj !== "object" || depth > 5 || seen.has(obj)) return "";
+            seen.add(obj);
+            for (const key of ["playable_url_quality_hd", "browser_native_hd_url", "playable_url", "browser_native_sd_url", "video_url", "sd_src", "hd_src"]) {
+              if (typeof obj[key] === "string" && obj[key].startsWith("http")) return obj[key];
+            }
+            for (const k of Object.keys(obj)) {
+              if (k === "window" || k === "document" || k === "parent" || k === "children") continue;
+              try {
+                const res = findUrlInObj(obj[k], depth + 1);
+                if (res) return res;
+              } catch {}
+            }
+            return "";
+          };
+          for (const v of videos) {
+            let cur = v;
+            for (let step = 0; step < 8 && cur && !playUrl; step++) {
+              const propKey = Object.keys(cur).find(k => k.startsWith("__reactProps$") || k.startsWith("__reactFiber$"));
+              if (propKey) {
+                playUrl = findUrlInObj(cur[propKey], 0);
+                if (playUrl) { bestVideo = v; break; }
+              }
+              cur = cur.parentElement;
+            }
+            if (playUrl) break;
+          }
+        }
+        // Quét JSON nhúng trong thẻ <script> của trang
+        if (!playUrl) {
+          const urlKeys = [
+            /"playable_url_quality_hd"\s*:\s*"(https?:[^"]+)"/,
+            /"browser_native_hd_url"\s*:\s*"(https?:[^"]+)"/,
+            /"playable_url"\s*:\s*"(https?:[^"]+)"/,
+            /"browser_native_sd_url"\s*:\s*"(https?:[^"]+)"/,
+            /"video_url"\s*:\s*"(https?:[^"]+)"/
+          ];
+          const scripts = Array.from(document.querySelectorAll("script"));
+          for (let i = scripts.length - 1; i >= 0 && !playUrl; i--) {
+            const txt = scripts[i].textContent || "";
+            if (!txt.includes("playable_url") && !txt.includes("browser_native") && !txt.includes("video_url")) continue;
+            for (const re of urlKeys) {
+              const m = txt.match(re);
+              if (m && m[1]) {
+                playUrl = m[1].replace(/\\\//g, "/").replace(/\\u0026/g, "&");
+                break;
+              }
+            }
+          }
+        }
+        if (!playUrl && videos.length > 0 && performance && performance.getEntriesByType) {
+          const isAudioOnly = (u) => {
+            const lu = u.toLowerCase();
+            if (lu.includes("/m78/") || lu.includes("dash_audio") || lu.includes("audio_only") || lu.includes("mime_type=audio")) return true;
+            try {
+              const efg = new URL(u).searchParams.get("efg");
+              if (efg) {
+                const dec = atob(efg.replace(/-/g, "+").replace(/_/g, "/")).toLowerCase();
+                if (dec.includes("audio") || dec.includes("mp4a") || dec.includes("opus")) return true;
+              }
+            } catch {}
+            return false;
+          };
+          const getBitrate = (u) => {
+            try {
+              const efg = new URL(u).searchParams.get("efg");
+              if (efg) {
+                const parsed = JSON.parse(atob(efg.replace(/-/g, "+").replace(/_/g, "/")));
+                if (typeof parsed.bitrate === "number") return parsed.bitrate;
+              }
+            } catch {}
+            return 0;
+          };
+          const mp4s = performance.getEntriesByType("resource")
+            .map(e => e.name)
+            .filter(n => n && n.startsWith("http") && (n.includes(".mp4") || n.includes("/v/t42.") || n.includes("/v/t2/")) && (n.includes("cdninstagram.com") || n.includes("fbcdn.net")) && !isAudioOnly(n));
+          if (mp4s.length) {
+            mp4s.sort((a, b) => getBitrate(b) - getBitrate(a));
+            const raw = mp4s[0];
+            try {
+              const u = new URL(raw);
+              u.searchParams.delete("bytestart");
+              u.searchParams.delete("byteend");
+              playUrl = u.toString();
+            } catch {
+              playUrl = raw;
+            }
+            if (!bestVideo) bestVideo = videos[0] || null;
+          }
+        }
+        const mStory = location.pathname.match(/^\/stories\/([^/]+)/);
+        const mReel = location.pathname.match(/\/(?:reel|reels|p)\/([A-Za-z0-9_-]+)/);
+        const id = (mReel && mReel[1]) || (mStory && `story_${mStory[1]}_${Date.now()}`) || String(Date.now());
+        const uploader = (mStory && mStory[1])
+          || (document.querySelector('header a[href^="/"]')?.getAttribute("href") || "").replace(/\//g, "")
+          || plat;
+        const titleEl = document.querySelector("h1") || document.querySelector("article span[dir='auto']");
+        const title = (titleEl && titleEl.innerText ? titleEl.innerText.trim() : "")
+          || document.title.replace(/\s*[•|·]\s*(Instagram|Facebook).*$/i, "").trim()
+          || `${plat} ${uploader}`;
+
+        return {
+          hasVideo: videos.length > 0,
+          data: {
+            id,
+            platform: plat,
+            title: title.slice(0, 200),
+            uploader,
+            duration_secs: bestVideo && bestVideo.duration && isFinite(bestVideo.duration) ? bestVideo.duration : null,
+            width: bestVideo && bestVideo.videoWidth ? bestVideo.videoWidth : null,
+            height: bestVideo && bestVideo.videoHeight ? bestVideo.videoHeight : null,
+            thumbnail: (bestVideo && bestVideo.poster) || null,
+            play_url: playUrl || ""
+          }
+        };
+      }
+    });
+
+    const extracted = results && results[0] && results[0].result;
+    if (!extracted || !extracted.data) {
+      return { ok: false, reason: null };
+    }
+
+    if (!extracted.data.play_url) {
+      if (!extracted.hasVideo) {
+        return {
+          ok: false,
+          reason: "Story / bài viết này chỉ là ảnh (không có thẻ <video>), nên không có video để reup."
+        };
+      }
+      const bg = await chrome.runtime.sendMessage({ type: "GET_TAB_MEDIA", tabId: tab.id });
+      const items = (bg && bg.items) || [];
+      const videoItems = items.filter(i => i.kind === "video");
+      videoItems.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0) || (b.ts || 0) - (a.ts || 0));
+      const vid = videoItems[0];
+      const aud = [...items].reverse().find(i => i.kind === "audio");
+      if (vid && vid.url) {
+        extracted.data.play_url = vid.url;
+        if (aud && aud.url) extracted.data.audio_url = aud.url;
+      } else if (aud && aud.url) {
+        return {
+          ok: false,
+          reason: "Story này là ảnh ghép nhạc (chỉ bắt được luồng audio, không có luồng video), nên không có video để reup."
+        };
+      }
+    }
+
+    if (!extracted.data.play_url) {
+      return {
+        ok: false,
+        reason: "Chưa bắt được luồng MP4 trên tab này. Hãy reload lại tab Story (F5) rồi bấm thử lại."
+      };
+    }
+
+    const res = await fetch(`${API_BASE}/api/douyin/cache`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url, ...extracted.data })
+    });
+    return { ok: res.ok, reason: null };
+  } catch {
+    return { ok: false, reason: null };
+  }
+}
+
+async function syncDomainCookies(domainQuery, apiEndpoint) {
   if (!chrome.cookies || !chrome.cookies.getAll) return false;
   try {
-    const cookies = await chrome.cookies.getAll({ domain: "douyin.com" });
+    const cookies = await chrome.cookies.getAll({ domain: domainQuery });
     if (!cookies || !cookies.length) return false;
     const lines = ["# Netscape HTTP Cookie File"];
     for (const c of cookies) {
@@ -335,7 +599,7 @@ async function syncDouyinCookies() {
       const expiry = c.expirationDate ? Math.floor(c.expirationDate) : 0;
       lines.push(`${domain}\t${includeSub}\t${path}\t${secure}\t${expiry}\t${c.name}\t${c.value}`);
     }
-    const res = await fetch(`${API_BASE}/api/cookies/douyin`, {
+    const res = await fetch(`${API_BASE}${apiEndpoint}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ content: lines.join("\n") + "\n" })
@@ -344,6 +608,18 @@ async function syncDouyinCookies() {
   } catch {
     return false;
   }
+}
+
+async function syncDouyinCookies() {
+  return syncDomainCookies("douyin.com", "/api/cookies/douyin");
+}
+
+async function syncInstagramCookies() {
+  return syncDomainCookies("instagram.com", "/api/cookies/instagram");
+}
+
+async function syncFacebookCookies() {
+  return syncDomainCookies("facebook.com", "/api/cookies/facebook");
 }
 
 async function init() {
@@ -362,6 +638,8 @@ async function init() {
     const res = await fetch(`${API_BASE}/api/status`);
     const data = await res.json();
     syncDouyinCookies();
+    syncInstagramCookies();
+    syncFacebookCookies();
     await loadPages();
     if (!allPages.length) {
       if (data.page_name) {
@@ -387,22 +665,42 @@ analyzeBtn.addEventListener("click", async () => {
   analyzeBtn.disabled = true;
   analyzeBtn.textContent = "Đang phân tích...";
   try {
-    if (url.toLowerCase().includes("douyin.com")) {
+    const lowerUrl = url.toLowerCase();
+    if (lowerUrl.includes("douyin.com")) {
       await syncDouyinCookies();
       await extractAndCacheDouyinFromTab(url);
+    } else if (lowerUrl.includes("instagram.com")) {
+      await syncInstagramCookies();
+    } else if (lowerUrl.includes("facebook.com")) {
+      await syncFacebookCookies();
     }
-    const res = await fetch(`${API_BASE}/api/analyze`, {
+    let res = await fetch(`${API_BASE}/api/analyze`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url })
     });
-    const data = await res.json();
+    let data = await res.json();
+    const fallbackPlat = lowerUrl.includes("instagram.com") ? "Instagram" : (lowerUrl.includes("facebook.com") ? "Facebook" : null);
+    if (!res.ok && fallbackPlat) {
+      analyzeBtn.textContent = "Thử lấy trực tiếp từ tab...";
+      const fbRes = await extractAndCacheFromTab(url, fallbackPlat);
+      if (fbRes.ok) {
+        res = await fetch(`${API_BASE}/api/analyze`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url })
+        });
+        data = await res.json();
+      } else if (fbRes.reason) {
+        throw new Error(fbRes.reason);
+      }
+    }
     if (!res.ok) throw new Error(data.error || "Phân tích thất bại");
 
     const dashUrl = new URL(API_BASE);
     dashUrl.searchParams.set("analyze_url", url);
     if (selectedPageId) dashUrl.searchParams.set("page_id", selectedPageId);
-    chrome.tabs.create({ url: dashUrl.toString() });
+    await openOrFocusDashboard(dashUrl.toString(), true);
     window.close();
   } catch (e) {
     showMsg(e.message, true);
@@ -420,16 +718,36 @@ quickNowBtn.addEventListener("click", async () => {
   quickNowBtn.disabled = true;
   quickNowBtn.textContent = "Đang gửi...";
   try {
-    if (url.toLowerCase().includes("douyin.com")) {
+    const lowerUrl = url.toLowerCase();
+    if (lowerUrl.includes("douyin.com")) {
       await syncDouyinCookies();
       await extractAndCacheDouyinFromTab(url);
+    } else if (lowerUrl.includes("instagram.com")) {
+      await syncInstagramCookies();
+    } else if (lowerUrl.includes("facebook.com")) {
+      await syncFacebookCookies();
     }
-    const res = await fetch(`${API_BASE}/api/jobs`, {
+    let res = await fetch(`${API_BASE}/api/jobs`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url, at: "now", page_id: selectedPageId || null })
     });
-    const data = await res.json();
+    let data = await res.json();
+    const fallbackPlat = lowerUrl.includes("instagram.com") ? "Instagram" : (lowerUrl.includes("facebook.com") ? "Facebook" : null);
+    if (!res.ok && fallbackPlat) {
+      quickNowBtn.textContent = "Thử lấy trực tiếp từ tab...";
+      const fbRes = await extractAndCacheFromTab(url, fallbackPlat);
+      if (fbRes.ok) {
+        res = await fetch(`${API_BASE}/api/jobs`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url, at: "now", page_id: selectedPageId || null })
+        });
+        data = await res.json();
+      } else if (fbRes.reason) {
+        throw new Error(fbRes.reason);
+      }
+    }
     if (!res.ok) throw new Error(data.error || "Không thể đăng");
 
     showMsg(`Đã tạo job #${data.id} và đang tải/đăng ngay lên Fanpage!`);
@@ -491,7 +809,7 @@ scanTabBtn.addEventListener("click", async () => {
             document.querySelector('[data-e2e="user-like-list"]') ||
             document.querySelector('[data-e2e="scroll-list"]') ||
             document.querySelector("main")
-          )) || document.querySelector('[role="main"]') || document;
+          )) || document.querySelector('[role="main"]') || document.querySelector("main") || document;
           root.querySelectorAll("a[href]").forEach((a) => {
             const href = a.href || "";
             let clean = null;
@@ -499,7 +817,7 @@ scanTabBtn.addEventListener("click", async () => {
             const fbReel = href.match(/https?:\/\/(?:www\.|m\.)?facebook\.com\/reel\/(\d+)/);
             const fbVideo = href.match(/https?:\/\/(?:www\.|m\.)?facebook\.com\/[^/]+\/videos\/(\d+)/);
             const fbWatch = href.match(/https?:\/\/(?:www\.|m\.)?facebook\.com\/watch\/?\?v=(\d+)/);
-            const igReel = href.match(/https?:\/\/(?:www\.)?instagram\.com\/(?:reel|reels|p)\/([A-Za-z0-9_-]+)/);
+            const igReel = href.match(/https?:\/\/(?:www\.|m\.)?instagram\.com\/(?:[^/?#]+\/)?(?:reel|reels|p)\/([A-Za-z0-9_-]+)/);
             const ttVideo = href.match(/https?:\/\/(?:www\.)?tiktok\.com\/@[^/]+\/video\/(\d+)/);
             const dyVideo = href.match(/https?:\/\/(?:www\.)?(?:douyin\.com|iesdouyin\.com)\/(?:share\/)?video\/(\d+)/);
             const dyModal = href.match(/https?:\/\/(?:www\.)?douyin\.com\/[^#]*[?&]modal_id=(\d+)/);
@@ -554,6 +872,9 @@ scanTabBtn.addEventListener("click", async () => {
       throw new Error("Không tìm thấy link Reel/Video nào trên trang. Hãy cuộn trang xuống để tải thêm rồi thử lại.");
     }
 
+    if (tab.url && tab.url.includes("instagram.com")) {
+      await syncInstagramCookies();
+    }
     if (tab.url && tab.url.includes("douyin.com")) {
       scanTabBtn.textContent = `Đang lấy link tải Douyin (${found.length} video)...`;
       const douyinUrls = found.map((f) => f.url);
@@ -633,7 +954,7 @@ scanTabBtn.addEventListener("click", async () => {
       throw new Error(`Tìm thấy ${found.length} link nhưng tất cả đều đã đăng/có trên Page rồi!`);
     }
 
-    chrome.tabs.create({ url: `${API_BASE}/?import=${encodeURIComponent(data.import_id)}` });
+    await openOrFocusDashboard(`${API_BASE}/?import=${encodeURIComponent(data.import_id)}`, true);
     window.close();
   } catch (e) {
     showMsg(e.message, true);

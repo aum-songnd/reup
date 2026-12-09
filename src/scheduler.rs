@@ -167,7 +167,10 @@ pub async fn ensure_downloaded(
                 .await
                 {
                     Ok(()) => Ok(path),
-                    Err(e) => Err(e),
+                    Err(e) => {
+                        let _ = tokio::fs::remove_file(&path).await;
+                        Err(e)
+                    }
                 }
             } else {
                 Ok(path)
@@ -194,6 +197,11 @@ pub async fn ensure_downloaded(
             let msg = format!("{err:#}");
             if msg.contains("CANCELLED") {
                 let _ = db.cancel_job(job.id);
+                crate::db::cleanup_job_files(
+                    job.local_path.as_deref(),
+                    Some(&job.source_url),
+                    &cfg.download_dir,
+                );
                 anyhow::bail!("Đã hủy tải video #{}", job.id);
             }
             let _ = db.mark_failed(job.id, &msg);

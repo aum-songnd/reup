@@ -36,6 +36,7 @@ where
         if !cached.play_url.is_empty() {
             return download_direct_mp4(
                 &cached.play_url,
+                cached.audio_url.as_deref(),
                 &cached.meta.id,
                 output_dir,
                 on_progress,
@@ -191,6 +192,7 @@ where
 
 async fn download_direct_mp4<F>(
     play_url: &str,
+    audio_url: Option<&str>,
     video_id: &str,
     output_dir: &Path,
     mut on_progress: F,
@@ -199,49 +201,126 @@ async fn download_direct_mp4<F>(
 where
     F: FnMut(String) + Send,
 {
-    use tokio::io::AsyncWriteExt;
-
     let safe_id: String = video_id
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
         .collect();
     let filename = if safe_id.is_empty() {
-        "douyin_video.mp4".to_string()
+        "direct_video.mp4".to_string()
     } else {
-        format!("douyin_{safe_id}.mp4")
+        format!("direct_{safe_id}.mp4")
     };
     let path = output_dir.join(filename);
+    let referer = if play_url.contains("fbcdn.net") {
+        "https://www.facebook.com/"
+    } else if play_url.contains("cdninstagram.com") {
+        "https://www.instagram.com/"
+    } else {
+        "https://www.douyin.com/"
+    };
+
+    if let Some(a_url) = audio_url.filter(|a| !a.is_empty() && *a != play_url) {
+        let v_tmp = path.with_extension("v.tmp.mp4");
+        let a_tmp = path.with_extension("a.tmp.mp4");
+        download_single_stream(play_url, referer, &v_tmp, &mut on_progress, cancel.as_ref()).await?;
+        if let Err(e) = download_single_stream(a_url, referer, &a_tmp, &mut |_| {}, cancel.as_ref()).await {
+            let _ = tokio::fs::remove_file(&v_tmp).await;
+            return Err(e);
+        }
+        let mux = Command::new("ffmpeg")
+            .args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
+            .arg(&v_tmp)
+            .arg("-i")
+            .arg(&a_tmp)
+            .args(["-c", "copy"])
+            .arg(&path)
+            .output()
+            .await;
+        let _ = tokio::fs::remove_file(&v_tmp).await;
+        let _ = tokio::fs::remove_file(&a_tmp).await;
+        match mux {
+            Ok(o) if o.status.success() => return Ok(path),
+            Ok(o) => anyhow::bail!(
+                "ffmpeg ghép audio/video thất bại: {}",
+                String::from_utf8_lossy(&o.stderr)
+            ),
+            Err(e) => return Err(e).context("Không thể chạy ffmpeg để ghép audio/video"),
+        }
+    }
+
+    download_single_stream(play_url, referer, &path, &mut on_progress, cancel.as_ref()).await?;
+    if !has_video_stream(&path).await {
+        let _ = tokio::fs::remove_file(&path).await;
+        anyhow::bail!(
+            "File tải về chỉ có âm thanh (không có hình) — Story này là ảnh ghép nhạc hoặc luồng video chưa được bắt đúng."
+        );
+    }
+    Ok(path)
+}
+
+async fn has_video_stream(path: &Path) -> bool {
+    let out = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v",
+            "-show_entries",
+            "stream=index",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(path)
+        .output()
+        .await;
+    match out {
+        Ok(o) if o.status.success() => !String::from_utf8_lossy(&o.stdout).trim().is_empty(),
+        _ => true,
+    }
+}
+
+async fn download_single_stream<F>(
+    stream_url: &str,
+    referer: &str,
+    dest_path: &Path,
+    on_progress: &mut F,
+    cancel: Option<&Arc<Notify>>,
+) -> Result<()>
+where
+    F: FnMut(String) + Send,
+{
+    use tokio::io::AsyncWriteExt;
 
     let client = reqwest::Client::builder()
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
         .build()?;
 
     let mut resp = client
-        .get(play_url)
-        .header("Referer", "https://www.douyin.com/")
+        .get(stream_url)
+        .header("Referer", referer)
         .send()
         .await
-        .context("Không thể kết nối tải video Douyin trực tiếp")?;
+        .context("Không thể kết nối tải video trực tiếp")?;
 
     if !resp.status().is_success() {
         anyhow::bail!(
-            "Tải video Douyin trực tiếp thất bại (HTTP {}). Link CDN có thể đã hết hạn, hãy phân tích lại từ tab Chrome.",
+            "Tải video trực tiếp thất bại (HTTP {}). Link CDN có thể đã hết hạn, hãy phân tích lại từ tab Chrome.",
             resp.status()
         );
     }
 
     let total_bytes = resp.content_length();
-    let mut file = tokio::fs::File::create(&path)
+    let mut file = tokio::fs::File::create(dest_path)
         .await
-        .with_context(|| format!("Không thể tạo file {}", path.display()))?;
+        .with_context(|| format!("Không thể tạo file {}", dest_path.display()))?;
     let mut downloaded: u64 = 0;
 
     loop {
-        let next_chunk = if let Some(ref notify) = cancel {
+        let next_chunk = if let Some(notify) = cancel {
             tokio::select! {
                 _ = notify.notified() => {
                     drop(file);
-                    let _ = tokio::fs::remove_file(&path).await;
+                    let _ = tokio::fs::remove_file(dest_path).await;
                     anyhow::bail!("CANCELLED");
                 }
                 chunk = resp.chunk() => chunk?,
@@ -273,9 +352,9 @@ where
 
     file.flush().await?;
     if downloaded < 1024 {
-        let _ = tokio::fs::remove_file(&path).await;
-        anyhow::bail!("File Douyin tải về quá nhỏ ({downloaded} bytes), có thể link đã hết hạn.");
+        let _ = tokio::fs::remove_file(dest_path).await;
+        anyhow::bail!("File tải về quá nhỏ ({downloaded} bytes), có thể link đã hết hạn.");
     }
 
-    Ok(path)
+    Ok(())
 }

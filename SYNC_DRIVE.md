@@ -1,6 +1,6 @@
 # Đồng bộ dữ liệu giữa 2 máy (Ubuntu ↔ Windows) qua Google Drive
 
-Hướng dẫn này dùng **`rclone`** để tự động đồng bộ thư mục `data/` (chứa database `reup.db` và avatar/logo từng Page trong `data/logos/`) qua Google Drive khi bật/tắt `fb-reup`.
+Hướng dẫn này dùng **`rclone`** để tự động đồng bộ thư mục `data/` (chứa database `reup.db`, avatar/logo từng Page trong `data/logos/`, cùng `douyin_cache.json` và các file `*_cookies.txt`) qua Google Drive khi bật/tắt `fb-reup`.
 
 - **Không đồng bộ `downloads/`** để tránh nặng máy và tốn băng thông upload/download video qua Drive.
 - Khi chuyển sang máy mới, các video chưa kịp đẩy lên Facebook sẽ tự được tải lại từ link gốc (`source_url`) và tiếp tục đăng/lên lịch bình thường.
@@ -79,6 +79,7 @@ Copy từ máy Ubuntu sang và **chỉnh lại `yt_dlp_path = "yt-dlp"`** (vì W
 download_dir = "downloads"
 db_path = "data/reup.db"
 yt_dlp_path = "yt-dlp"
+# Lưu ý: Douyin qua Chrome Extension sẽ tự đồng bộ vào data/douyin_cookies.txt và cache link MP4 vào data/douyin_cache.json
 cookies_from_browser = "chrome"
 caption_template = "{title}\n\nNguồn: {uploader} ({platform})"
 
@@ -99,21 +100,21 @@ schedule_on_facebook = true
 enabled = true
 ffmpeg_path = "ffmpeg"
 ffprobe_path = "ffprobe"
-strip_metadata = true
-reencode = true
-crf = 23
+strip_metadata = false
+reencode = false
+crf = 18
 preset = "fast"
-speed = 1.04
-crop_percent = 2.0
-blur_frame = true
+speed = 1.0
+crop_percent = 0.0
+blur_frame = false
 blur_fg_scale = 0.92
 logo_path = ""
 use_page_avatar = true
-logo_scale = 0.15
+logo_scale = 0.12
 logo_position = "top-right"
-logo_opacity = 0.85
+logo_opacity = 0.5
 logo_margin = 20
 ```
 
 > **Lưu ý về cookie Chrome trên Windows:**
-> Trên Windows, Chrome bản mới (127+) khóa file `Cookies` khi đang chạy và bật *App-Bound Encryption*, khiến `yt-dlp` thường không đọc được cookie từ `cookies_from_browser = "chrome"` (dù tải **TikTok** vẫn bình thường vì tool tự bỏ qua cookie). Nếu cần tải link Facebook/Instagram yêu cầu đăng nhập trên Windows, hãy dùng **`cookies_from_browser = "firefox"`** hoặc xuất file **`cookies.txt`** (bằng extension *Get cookies.txt LOCALLY*) rồi khai báo `cookies_file = "cookies.txt"` trong `config.toml`.
+> Trên Windows, Chrome bản mới (127+) khóa file `Cookies` khi đang chạy và bật *App-Bound Encryption*, khiến `yt-dlp` không đọc trực tiếp được `cookies_from_browser = "chrome"`. Tuy nhiên, khi dùng **Chrome Extension (`FB Reup Studio`)**, extension đã tự động đồng bộ cookie sang `data/douyin_cookies.txt`, `data/instagram_cookies.txt`, `data/facebook_cookies.txt` (và lấy thẳng link MP4 từ tab khi cần) nên không cần xuất cookie thủ công. Nếu chạy CLI thuần không qua Extension, hãy dùng `cookies_from_browser = "firefox"` hoặc `cookies_file = "cookies.txt"`.

@@ -255,6 +255,8 @@ pub async fn serve(cfg: AppConfig, port: u16) -> Result<()> {
         .route("/api/analyze", post(analyze_handler))
         .route("/api/analyze-profile", post(analyze_profile_handler))
         .route("/api/cookies/douyin", post(save_douyin_cookies_handler))
+        .route("/api/cookies/instagram", post(save_instagram_cookies_handler))
+        .route("/api/cookies/facebook", post(save_facebook_cookies_handler))
         .route("/api/douyin/cache", post(cache_douyin_handler))
         .route("/api/douyin/cache-batch", post(cache_douyin_batch_handler))
         .route("/api/import-links", post(create_import_links_handler))
@@ -353,18 +355,34 @@ struct SaveCookiesRequest {
     content: String,
 }
 
-async fn save_douyin_cookies_handler(
-    Json(req): Json<SaveCookiesRequest>,
-) -> Result<Json<serde_json::Value>, ApiError> {
-    if req.content.trim().is_empty() {
+async fn save_cookies_to_file(path_str: &str, content: &str) -> Result<Json<serde_json::Value>, ApiError> {
+    if content.trim().is_empty() {
         return Err(anyhow::anyhow!("Nội dung cookie trống").into());
     }
-    let path = std::path::Path::new("data/douyin_cookies.txt");
+    let path = std::path::Path::new(path_str);
     if let Some(parent) = path.parent() {
         tokio::fs::create_dir_all(parent).await?;
     }
-    tokio::fs::write(path, req.content.as_bytes()).await?;
+    tokio::fs::write(path, content.as_bytes()).await?;
     Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+async fn save_douyin_cookies_handler(
+    Json(req): Json<SaveCookiesRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    save_cookies_to_file("data/douyin_cookies.txt", &req.content).await
+}
+
+async fn save_instagram_cookies_handler(
+    Json(req): Json<SaveCookiesRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    save_cookies_to_file("data/instagram_cookies.txt", &req.content).await
+}
+
+async fn save_facebook_cookies_handler(
+    Json(req): Json<SaveCookiesRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    save_cookies_to_file("data/facebook_cookies.txt", &req.content).await
 }
 
 #[derive(Deserialize)]
@@ -378,6 +396,8 @@ struct CacheDouyinRequest {
     height: Option<u32>,
     thumbnail: Option<String>,
     play_url: String,
+    audio_url: Option<String>,
+    platform: Option<String>,
 }
 
 fn build_douyin_cached_item(req: CacheDouyinRequest) -> (String, analyzer::DouyinCachedItem) {
@@ -388,14 +408,25 @@ fn build_douyin_cached_item(req: CacheDouyinRequest) -> (String, analyzer::Douyi
         (Some(w), Some(h)) => h >= w,
         _ => true,
     };
+    let default_platform = if normalized.contains("instagram.com") {
+        "Instagram"
+    } else if normalized.contains("facebook.com") {
+        "Facebook"
+    } else {
+        "Douyin"
+    };
+    let platform = req
+        .platform
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| default_platform.to_string());
     let id = req
         .id
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| {
             normalized
                 .rsplit('/')
-                .next()
-                .unwrap_or("douyin")
+                .find(|s| !s.is_empty())
+                .unwrap_or("video")
                 .to_string()
         });
     let meta = analyzer::VideoMetadata {
@@ -403,13 +434,13 @@ fn build_douyin_cached_item(req: CacheDouyinRequest) -> (String, analyzer::Douyi
         title: req
             .title
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "Douyin Video".to_string()),
+            .unwrap_or_else(|| format!("{platform} Video")),
         description: None,
         uploader: req
             .uploader
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "Douyin".to_string()),
-        platform: "Douyin".to_string(),
+            .unwrap_or_else(|| platform.clone()),
+        platform,
         duration_secs: req.duration_secs,
         width,
         height,
@@ -423,6 +454,7 @@ fn build_douyin_cached_item(req: CacheDouyinRequest) -> (String, analyzer::Douyi
         analyzer::DouyinCachedItem {
             meta,
             play_url: req.play_url,
+            audio_url: req.audio_url.filter(|s| !s.trim().is_empty()),
         },
     )
 }

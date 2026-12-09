@@ -27,6 +27,7 @@ Công cụ CLI & Web Dashboard viết bằng **Rust** giúp tự động phân t
 - Bật/tắt tự động: `./toggle.sh`
 
 ### Trên Windows
+Xem hướng dẫn chi tiết từng bước tại [WINDOWS_SETUP.md](WINDOWS_SETUP.md), hoặc tóm tắt nhanh:
 1. Cài **Rust** (`rustup-init.exe`), **yt-dlp** (`winget install yt-dlp.yt-dlp`), và **ffmpeg** (`winget install Gyan.FFmpeg`).
 2. Copy `.env.example` thành `.env` và `config.example.toml` thành `config.toml` (điền Token + để `yt_dlp_path = "yt-dlp"`).
 3. Build 1 lần: `cargo build --release` (tạo ra `target\release\fb-reup.exe`).

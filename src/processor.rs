@@ -190,7 +190,7 @@ fn build_ffmpeg_args(
         v_chain.push(format!("setpts=PTS/{speed:.4}"));
     }
     if needs_encode && !cfg.blur_frame {
-        v_chain.push("scale=trunc(iw/2)*2:trunc(ih/2)*2".to_string());
+        v_chain.push("scale=trunc(iw*sar/2)*2:trunc(ih/2)*2,setsar=1".to_string());
     }
 
     let mut filter_parts = Vec::new();
@@ -221,7 +221,7 @@ fn build_ffmpeg_args(
             _ => format!("W-w-{margin}:{margin}"),
         };
         filter_parts.push(format!(
-            "[1:v][{v_cur}]scale2ref=w=main_w*{scale:.4}:h=-1[logo_s][v_ref];[logo_s]format=rgba,colorchannelmixer=aa={opacity:.2}[logo_a];[v_ref][logo_a]overlay={overlay_xy}:format=auto[v_out]"
+            "[1:v][{v_cur}]scale2ref=w=trunc(main_w*{scale:.4}/2)*2:h=-2[logo_s][v_ref];[logo_s]setsar=1,format=rgba,colorchannelmixer=aa={opacity:.2}[logo_a];[v_ref][logo_a]overlay={overlay_xy}:format=auto[v_out]"
         ));
         v_cur = "v_out".to_string();
     }
@@ -318,7 +318,7 @@ mod tests {
         assert!(joined.contains("crop=iw*0.9800:ih*0.9800"));
         assert!(joined.contains("setpts=PTS/1.0400"));
         assert!(joined.contains("gblur=sigma=20"));
-        assert!(joined.contains("scale2ref=w=main_w*0.1500:h=-1"));
+        assert!(joined.contains("scale2ref=w=trunc(main_w*0.1500/2)*2:h=-2"));
         assert!(joined.contains("atempo=1.0400"));
         assert!(joined.contains("-map_metadata -1"));
         assert!(joined.contains("-c:v libx264"));
